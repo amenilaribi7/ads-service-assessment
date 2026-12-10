@@ -28,10 +28,16 @@ func writeError(rw http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.As(err, &validationErr):
 		writeValidationError(rw, validationErr)
+	case errors.Is(err, domain.ErrForbidden):
+		problem.Write(rw, http.StatusForbidden, "forbidden", "only the owner of an ad can do this")
 	case errors.Is(err, adsdao.ErrNotFound):
 		problem.Write(rw, http.StatusNotFound, "ad_not_found", "no ad matches the given id")
-	case errors.Is(err, adsdao.ErrUnknownOwner):
+	case errors.Is(err, domain.ErrUserNotFound):
 		problem.Write(rw, http.StatusUnauthorized, "unknown_user", "the authenticated user does not exist")
+	case errors.Is(err, domain.ErrUserServiceUnavailable):
+		logFailure(r, slog.LevelWarn, err)
+		problem.Write(rw, http.StatusServiceUnavailable, "users_service_unavailable",
+			"the authenticated user could not be verified right now; retry shortly")
 	default:
 		logFailure(r, slog.LevelError, err)
 		problem.Write(rw, http.StatusInternalServerError, "internal_error",

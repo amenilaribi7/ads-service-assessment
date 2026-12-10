@@ -36,6 +36,9 @@ func parseOptionalInt(query url.Values, name string) (int64, error) {
 	return value, nil
 }
 
+// readCacheControl lets a browser or a CDN keep the answer to a read for a few seconds. Reads are by far the most frequent requests, and the same ad or the same first page is asked for again and again: the shortest cache absorbs the repeats without the service seeing them. The price is that a deleted or new ad can take up to this long to disappear or appear for a client behind such a cache.
+const readCacheControl = "public, max-age=15"
+
 // decodeBody reads the body of a request as one JSON object with no unknown field.
 func decodeBody(_ http.ResponseWriter, r *http.Request, target any) error {
 	decoder := json.NewDecoder(r.Body)

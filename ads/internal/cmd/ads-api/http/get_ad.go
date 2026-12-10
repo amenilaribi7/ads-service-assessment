@@ -3,31 +3,9 @@ package http
 import (
 	"encoding/json"
 	"net/http"
-	"time"
 
-	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/usecase"
 )
-
-type getAdResponse struct {
-	ID         int64     `json:"id"`
-	Title      string    `json:"title"`
-	PriceCents int64     `json:"price_cents"`
-	PhotoURL   string    `json:"photo_url"`
-	UserID     string    `json:"user_id"`
-	CreatedAt  time.Time `json:"created_at"`
-}
-
-func adToGetAdResponse(a domain.Ad) getAdResponse {
-	return getAdResponse{
-		ID:         int64(a.ID),
-		Title:      a.Title,
-		PriceCents: a.Price,
-		PhotoURL:   a.PhotoURL,
-		UserID:     a.UserID.String(),
-		CreatedAt:  a.CreatedAt.UTC(),
-	}
-}
 
 func handlerGetAd(getAd usecase.GetAdByIDFunc) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
@@ -38,7 +16,7 @@ func handlerGetAd(getAd usecase.GetAdByIDFunc) http.HandlerFunc {
 			return
 		}
 
-		ad, err := getAd(r.Context(), adID)
+		details, err := getAd(r.Context(), adID)
 		if err != nil {
 			writeError(rw, r, err)
 
@@ -46,6 +24,7 @@ func handlerGetAd(getAd usecase.GetAdByIDFunc) http.HandlerFunc {
 		}
 
 		rw.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(rw).Encode(adToGetAdResponse(ad))
+		rw.Header().Set("Cache-Control", readCacheControl)
+		_ = json.NewEncoder(rw).Encode(newAdResponse(details))
 	}
 }

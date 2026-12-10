@@ -8,8 +8,10 @@ import (
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao/postgres"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/http"
+	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/identity"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/usecase"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/common/httpserver"
+	usersapi "github.mpi-internal.com/leboncoin/backend-hiring-assessment/users/pkg/api"
 )
 
 func main() {
@@ -40,11 +42,28 @@ func run() error {
 		}
 	}()
 
+	// One directory for every use case, so that they share its cache.
+	users := newUserDirectory(cfg)
+
 	router := http.NewRouter(http.Usecases{
-		CreateAd: usecase.NewCreateAdFunc(adDAO),
-		GetAd:    usecase.NewGetAdByIDFunc(adDAO),
-		ListAds:  usecase.NewListAdsFunc(adDAO),
+		CreateAd: usecase.NewCreateAdFunc(adDAO, users),
+		DeleteAd: usecase.NewDeleteAdFunc(adDAO),
+		GetAd:    usecase.NewGetAdByIDFunc(adDAO, users),
+		ListAds:  usecase.NewListAdsFunc(adDAO, users),
 	}, slog.Default())
 
 	return httpserver.Run(ctx, cfg.HTTPAddr, router)
+}
+
+// newUserDirectory builds the way the use cases reach the users service: the provided HTTP client adapted to the ads domain, behind a cache unless it is disabled.
+func newUserDirectory(cfg Config) usecase.UserDirectory {
+	var directory usecase.UserDirectory = identity.NewDirectory(
+		usersapi.NewClient(cfg.IdentityURL, cfg.IdentityTimeout),
+	)
+
+	if cfg.IdentityCacheTTL > 0 {
+		directory = identity.NewCache(directory, cfg.IdentityCacheTTL)
+	}
+
+	return directory
 }

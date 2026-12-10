@@ -1,4 +1,4 @@
-// Package usecase holds the business operations of the ads service: what can be asked of it, in which order the checks are made, and what has to be stored together.
+// Package usecase holds the business operations of the ads service: what can be asked of it, in which order the checks are made, and what has to be stored together. It knows the storage and the users service only through the interfaces it defines.
 package usecase
 
 import (
@@ -10,7 +10,7 @@ import (
 )
 
 type (
-	// CreateAdFunc creates an ad owned by the calling user. It fails with a *domain.ValidationError when the ad is invalid.
+	// CreateAdFunc creates an ad owned by the calling user. It fails with a *domain.ValidationError when the ad is invalid, with domain.ErrUserNotFound when the owner does not exist, and with domain.ErrUserServiceUnavailable when that cannot be verified.
 	CreateAdFunc func(ctx context.Context, req CreateAdRequest) (domain.AdID, error)
 
 	// CreateAdRequest describes the ad to create. OwnerID is the authenticated user: a caller can never create an ad on behalf of someone else.
@@ -23,17 +23,22 @@ type (
 
 	createAd struct {
 		adDAO adsdao.DAO
+		users UserDirectory
 	}
 )
 
-// NewCreateAdFunc returns a CreateAdFunc backed by the given DAO.
-func NewCreateAdFunc(adDAO adsdao.DAO) CreateAdFunc {
-	return createAd{adDAO: adDAO}.createAd
+// NewCreateAdFunc returns a CreateAdFunc backed by the given DAO and user directory.
+func NewCreateAdFunc(adDAO adsdao.DAO, users UserDirectory) CreateAdFunc {
+	return createAd{adDAO: adDAO, users: users}.createAd
 }
 
-// createAd validates the ad before anything else, so a rejected request costs no database work.
+// createAd runs the cheapest checks first: the ad is validated locally, then its owner is verified remotely, and only then is the ad stored.
 func (uc createAd) createAd(ctx context.Context, req CreateAdRequest) (domain.AdID, error) {
 	if err := domain.ValidateNewAd(req.PriceCents, req.PhotoURL); err != nil {
+		return 0, err
+	}
+
+	if err := verifyOwnerExists(ctx, uc.users, req.OwnerID); err != nil {
 		return 0, err
 	}
 

@@ -14,6 +14,7 @@ type Usecases struct {
 	ListAds  usecase.ListAdsFunc
 	GetAd    usecase.GetAdByIDFunc
 	CreateAd usecase.CreateAdFunc
+	DeleteAd usecase.DeleteAdFunc
 }
 
 // NewRouter wires the routes of the API and wraps them in the cross-cutting middlewares: request id, access log and panic recovery.
@@ -22,6 +23,7 @@ func NewRouter(usecases Usecases, logger *slog.Logger) http.Handler {
 
 	mux.Handle("GET /ads", handlerListAds(usecases.ListAds))
 	mux.Handle("GET /ads/{adID}", handlerGetAd(usecases.GetAd))
+	mux.Handle("DELETE /ads/{adID}", middleware.RequireAuth(handlerDeleteAd(usecases.DeleteAd)))
 	mux.Handle("POST /ads", middleware.RequireAuth(handlerCreateAd(usecases.CreateAd)))
 	mux.Handle("POST /ads/import", middleware.RequireAuth(handlerImportAds(usecases.CreateAd)))
 

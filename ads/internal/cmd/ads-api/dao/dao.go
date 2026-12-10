@@ -13,8 +13,10 @@ type Store interface {
 	CreateAd(ctx context.Context, req CreateAdRequest) (domain.AdID, error)
 	// GetAdByID returns a single ad, or ErrNotFound.
 	GetAdByID(ctx context.Context, id domain.AdID) (domain.Ad, error)
-	// SearchAds returns all ads matching the filters.
+	// SearchAds returns one page of the ads matching the filters, newest first: at most req.Limit of them, starting after req.After when it is set.
 	SearchAds(ctx context.Context, req SearchAdsRequest) ([]domain.Ad, error)
+	// DeleteAd removes an ad and keeps a record of it in the deleted ads, or returns ErrNotFound when no ad has this identifier.
+	DeleteAd(ctx context.Context, id domain.AdID) error
 }
 
 // DAO stores and retrieves ads.
@@ -33,12 +35,17 @@ type Tx interface {
 	Rollback() error
 }
 
-// SearchAdsRequest describes an ad search. Nil pointers and empty strings mean "no filter on this field".
+// SearchAdsRequest describes an ad search. Empty strings and zero prices mean "no filter on this field". Results are ordered from the newest ad to the oldest.
 type SearchAdsRequest struct {
+	// OwnerID, when set, must be a valid UUID: it is compared as a uuid, which is what lets the database use its index on the owner.
 	OwnerID       domain.UserID
 	MinPriceCents int64
 	MaxPriceCents int64
 	Title         string
+	// After, when set, restricts the search to the ads that come after this position in the ordered list: it is how the next page is requested.
+	After *domain.AdCursor
+	// Limit is the maximum number of ads to return. It must be positive: an unbounded search is never what a caller wants.
+	Limit int
 }
 
 // CreateAdRequest carries the data needed to create an ad.
@@ -49,12 +56,8 @@ type CreateAdRequest struct {
 	OwnerID    domain.UserID
 }
 
-const (
-	// ErrNotFound is returned when no ad matches the requested identifier.
-	ErrNotFound sentinelError = "ad not found"
-	// ErrUnknownOwner is returned when an ad references a user that does not exist.
-	ErrUnknownOwner sentinelError = "unknown owner"
-)
+// ErrNotFound is returned when no ad matches the requested identifier.
+const ErrNotFound sentinelError = "ad not found"
 
 type sentinelError string
 
