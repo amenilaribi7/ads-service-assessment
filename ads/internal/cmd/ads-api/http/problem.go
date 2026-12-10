@@ -2,6 +2,7 @@ package http
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -16,8 +17,16 @@ func writeBadRequest(rw http.ResponseWriter, code, detail string) {
 	problem.Write(rw, http.StatusBadRequest, code, detail)
 }
 
-// writeBodyError answers a request whose body could not be read.
+// writeBodyError answers a request whose body could not be read: 413 when it is too large, 400 for anything else.
 func writeBodyError(rw http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		problem.Write(rw, http.StatusRequestEntityTooLarge, "payload_too_large",
+			fmt.Sprintf("the request body must not exceed %d bytes", tooLarge.Limit))
+
+		return
+	}
+
 	writeBadRequest(rw, "invalid_body", err.Error())
 }
 

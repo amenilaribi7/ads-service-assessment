@@ -1,4 +1,4 @@
-.PHONY: help up down logs test test-integration race vet fmt fmt-check lint check
+.PHONY: help up down logs test test-integration test-e2e race vet fmt fmt-check lint check
 
 # Database the integration tests run against. The default is the docker compose one.
 TEST_DATABASE_URL ?= postgres://ads:ads@localhost:5432/ads?sslmode=disable
@@ -25,11 +25,14 @@ test: ## Run the unit tests
 test-integration: ## Run the tests that need a real PostgreSQL (make up first)
 	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -tags integration -race -count=1 ./ads/internal/cmd/ads-api/integration/
 
+test-e2e: ## Run the API end to end, over HTTP, on the real PostgreSQL (make up first)
+	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -tags e2e -race -count=1 ./ads/internal/cmd/ads-api/
+
 race: ## Run the unit tests with the race detector, uncached
 	go test -race -count=1 ./...
 
 vet: ## Run go vet
-	go vet -tags integration ./...
+	go vet -tags "integration e2e" ./...
 
 fmt: ## Format the code
 	gofmt -w .
@@ -38,6 +41,6 @@ fmt-check: ## Fail if some files are not formatted
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo "files above need gofmt" && exit 1)
 
 lint: ## Run golangci-lint, the version CI uses, through Docker
-	docker run -v "$$(pwd)":/src -w /src golangci/golangci-lint:v2.15.0 golangci-lint run --build-tags integration ./...
+	docker run -v "$$(pwd)":/src -w /src golangci/golangci-lint:v2.15.0 golangci-lint run --build-tags "integration e2e" ./...
 
 check: fmt-check vet race ## What CI runs: format, vet, tests with the race detector

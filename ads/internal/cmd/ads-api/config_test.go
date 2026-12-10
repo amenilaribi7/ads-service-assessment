@@ -20,6 +20,7 @@ func TestLoadConfig(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, ":8080", cfg.HTTPAddr)
+		assert.Zero(t, cfg.ShutdownDelay)
 		assert.Equal(t, "postgres://ads:ads@localhost:5432/ads?sslmode=disable", cfg.Database.URL)
 		assert.Equal(t, 10, cfg.Database.MaxOpenConns)
 		assert.Equal(t, 5, cfg.Database.MaxIdleConns)
@@ -32,6 +33,7 @@ func TestLoadConfig(t *testing.T) {
 	t.Run("every setting can be chosen", func(t *testing.T) {
 		cfg, err := loadConfig(environment(map[string]string{
 			"HTTP_ADDR":          ":9090",
+			"SHUTDOWN_DELAY":     "5s",
 			"DATABASE_URL":       "postgres://u:p@db:5432/x",
 			"DB_MAX_OPEN_CONNS":  "40",
 			"IDENTITY_URL":       "https://users.internal",
@@ -44,6 +46,7 @@ func TestLoadConfig(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, ":9090", cfg.HTTPAddr)
+		assert.Equal(t, 5*time.Second, cfg.ShutdownDelay)
 		assert.Equal(t, "postgres://u:p@db:5432/x", cfg.Database.URL)
 		assert.Equal(t, 40, cfg.Database.MaxOpenConns)
 		assert.Equal(t, "https://users.internal", cfg.IdentityURL)
@@ -70,7 +73,7 @@ func TestLoadConfig(t *testing.T) {
 	})
 
 	t.Run("zero switches off the cache and the shutdown delay", func(t *testing.T) {
-		cfg, err := loadConfig(environment(map[string]string{"IDENTITY_CACHE_TTL": "0s"}))
+		cfg, err := loadConfig(environment(map[string]string{"IDENTITY_CACHE_TTL": "0s", "SHUTDOWN_DELAY": "0s"}))
 
 		require.NoError(t, err)
 		assert.Zero(t, cfg.IdentityCacheTTL)
@@ -90,6 +93,7 @@ func TestLoadConfig(t *testing.T) {
 		"a duration written with a day unit":           {"IDENTITY_CACHE_TTL", "1d", "not a duration"},
 		"a duration that is not one":                   {"IDENTITY_TIMEOUT", "fast", "not a duration"},
 		"a duration of zero where it must be positive": {"IDENTITY_TIMEOUT", "0s", "too short"},
+		"a negative shutdown delay":                    {"SHUTDOWN_DELAY", "-1s", "too short"},
 		"an integer that is not one":                   {"DB_MAX_OPEN_CONNS", "lots", "not an integer"},
 		"a pool with no connection":                    {"DB_MAX_OPEN_CONNS", "0", "too small"},
 		"an identity address without a scheme":         {"IDENTITY_URL", "localhost:8081", "not an absolute http or https URL"},

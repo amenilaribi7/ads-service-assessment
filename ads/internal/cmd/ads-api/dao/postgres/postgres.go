@@ -71,6 +71,15 @@ func New(ctx context.Context, cfg Config) (*DAO, error) {
 	return &DAO{db: db}, nil
 }
 
+// Ping checks that the database answers. It is what the readiness of the service reports.
+func (d *DAO) Ping(ctx context.Context) error {
+	if err := d.db.PingContext(ctx); err != nil {
+		return fmt.Errorf("unable to reach database: %w", err)
+	}
+
+	return nil
+}
+
 // Close releases the connection pool.
 func (d *DAO) Close() error {
 	if err := d.db.Close(); err != nil {
