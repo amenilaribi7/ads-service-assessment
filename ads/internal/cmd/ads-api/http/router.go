@@ -1,6 +1,7 @@
 package http
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/usecase"
@@ -14,8 +15,8 @@ type Usecases struct {
 	CreateAd usecase.CreateAdFunc
 }
 
-// NewRouter wires the routes of the API.
-func NewRouter(usecases Usecases) http.Handler {
+// NewRouter wires the routes of the API and wraps them in the cross-cutting middlewares: request id, access log and panic recovery.
+func NewRouter(usecases Usecases, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.Handle("GET /ads", handlerListAds(usecases.ListAds))
@@ -27,5 +28,5 @@ func NewRouter(usecases Usecases) http.Handler {
 		rw.WriteHeader(http.StatusOK)
 	})
 
-	return mux
+	return middleware.RequestID(middleware.AccessLog(logger)(middleware.Recover(logger)(mux)))
 }

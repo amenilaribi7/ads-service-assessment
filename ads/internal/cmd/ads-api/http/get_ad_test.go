@@ -35,7 +35,7 @@ func TestHandlerGetAd(t *testing.T) {
 			UserID:    "user-1",
 			CreatedAt: createdAt,
 		}
-		srv := newGetAdServer(func(_ context.Context, id domain.AdID) (domain.Ad, error) {
+		srv := newGetAdServer(func(_ context.Context, _ domain.AdID) (domain.Ad, error) {
 			return ad, nil
 		})
 		defer srv.Close()

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/usecase"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/common/middleware"
 )
@@ -17,15 +16,17 @@ type importAdsResponse struct {
 	IDs []int64 `json:"ids"`
 }
 
+// handlerImportAds serves POST /ads/import: it creates the ads one after the other and answers 201 with their identifiers.
 func handlerImportAds(createAd usecase.CreateAdFunc) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		var body importAdsBody
-		if err := decodeBody(r, &body); err != nil {
-			rw.WriteHeader(http.StatusBadRequest)
+		if err := decodeBody(rw, r, &body); err != nil {
+			writeBodyError(rw, err)
+
 			return
 		}
 
-		ownerID := domain.UserID(middleware.UserIDFromRequest(r))
+		ownerID := middleware.ReadUserID(r)
 		ids := make([]int64, 0, len(body.Ads))
 
 		for _, item := range body.Ads {
@@ -36,7 +37,8 @@ func handlerImportAds(createAd usecase.CreateAdFunc) http.HandlerFunc {
 				OwnerID:    ownerID,
 			})
 			if err != nil {
-				rw.WriteHeader(http.StatusInternalServerError)
+				writeError(rw, r, err)
+
 				return
 			}
 

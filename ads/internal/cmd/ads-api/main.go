@@ -12,6 +12,8 @@ import (
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+
 	if err := run(); err != nil {
 		slog.Error("api stopped", "error", err)
 		os.Exit(1)
@@ -20,9 +22,13 @@ func main() {
 
 func run() error {
 	ctx := context.Background()
-	cfg := Load()
 
-	adDAO, err := postgres.New(ctx, cfg.DatabaseURL)
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+
+	adDAO, err := postgres.New(ctx, cfg.Database)
 	if err != nil {
 		return err
 	}
@@ -36,7 +42,7 @@ func run() error {
 		CreateAd: usecase.NewCreateAdFunc(adDAO),
 		GetAd:    usecase.NewGetAdByIDFunc(adDAO),
 		ListAds:  usecase.NewListAdsFunc(adDAO),
-	})
+	}, slog.Default())
 
 	return httpserver.Run(ctx, cfg.HTTPAddr, router)
 }
