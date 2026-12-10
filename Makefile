@@ -1,4 +1,4 @@
-.PHONY: help up down logs test test-integration test-e2e race vet fmt fmt-check lint check
+.PHONY: help up down logs demo test test-integration test-e2e race vet fmt fmt-check lint check
 
 # Database the integration tests run against. The default is the docker compose one.
 TEST_DATABASE_URL ?= postgres://ads:ads@localhost:5432/ads?sslmode=disable
@@ -44,3 +44,6 @@ lint: ## Run golangci-lint, the version CI uses, through Docker
 	docker run -v "$$(pwd)":/src -w /src golangci/golangci-lint:v2.15.0 golangci-lint run --build-tags "integration e2e" ./...
 
 check: fmt-check vet race ## What CI runs: format, vet, tests with the race detector
+
+demo: ## A guided tour of every feature against the running stack (make up first)
+	@./scripts/demo.sh
