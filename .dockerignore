@@ -1,0 +1,9 @@
+# What the image build does not need. Sending less keeps the build fast and keeps the history,
+# the documentation and local files out of the build context.
+.git
+.idea
+docs
+*.md
+Makefile
+docker-compose*.yml
+**/*_test.go

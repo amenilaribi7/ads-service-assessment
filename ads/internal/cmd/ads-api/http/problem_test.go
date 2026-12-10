@@ -197,7 +197,7 @@ func TestNewRouterAddsRequestIDAndKeepsRoutes(t *testing.T) {
 		GetAd: func(context.Context, domain.AdID) (usecase.AdDetails, error) {
 			return usecase.AdDetails{}, adsdao.ErrNotFound
 		},
-	}, discardLogger())
+	}, func(context.Context) error { return nil }, discardLogger())
 
 	req := httptest.NewRequest(http.MethodGet, "/ads/5", nil)
 	req.Header.Set("X-Request-ID", "trace-123")

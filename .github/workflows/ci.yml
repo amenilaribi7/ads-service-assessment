@@ -35,7 +35,7 @@ jobs:
         run: test -z "$(gofmt -l .)"
 
       - name: Vet
-        run: go vet -tags integration ./...
+        run: go vet -tags "integration e2e" ./...
 
       # The same files, in the same order, as the database of docker compose.
       - name: Apply the migrations
@@ -44,8 +44,8 @@ jobs:
             PGPASSWORD=ads psql -h localhost -U ads -d ads -v ON_ERROR_STOP=1 -q -f "$file"
           done
 
-      - name: Unit and integration tests, with the race detector
-        run: go test -tags integration -race -count=1 ./...
+      - name: Unit, integration and end-to-end tests, with the race detector
+        run: go test -tags "integration e2e" -race -count=1 ./...
 
   lint:
     name: Lint
@@ -58,4 +58,12 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.15.0
-          args: --build-tags integration
+          args: --build-tags "integration e2e"
+
+  image:
+    name: Image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -f ads/internal/cmd/ads-api/Dockerfile -t ads-api:ci .

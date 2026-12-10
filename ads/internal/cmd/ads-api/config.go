@@ -15,9 +15,12 @@ import (
 // Config holds what a deployment chooses; the rest is a documented constant.
 type Config struct {
 	// HTTPAddr is the address the API listens on, for example ":8080".
-	HTTPAddr    string
-	Database    postgres.Config
-	IdentityURL string
+	HTTPAddr string
+	// ShutdownDelay is how long the API keeps serving, answering "not ready", after a stop request,
+	// so the load balancer stops sending traffic first.
+	ShutdownDelay time.Duration
+	Database      postgres.Config
+	IdentityURL   string
 	// IdentityTimeout is short: a slow users service must not slow down ad reads.
 	IdentityTimeout  time.Duration
 	IdentityCacheTTL time.Duration
@@ -33,6 +36,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 
 	cfg := Config{
 		HTTPAddr:         s.readText("HTTP_ADDR", ":8080"),
+		ShutdownDelay:    s.readDuration("SHUTDOWN_DELAY", 0, 0),
 		Database:         database,
 		IdentityURL:      s.readURL("IDENTITY_URL", "http://localhost:8081"),
 		IdentityTimeout:  s.readDuration("IDENTITY_TIMEOUT", 500*time.Millisecond, time.Millisecond),

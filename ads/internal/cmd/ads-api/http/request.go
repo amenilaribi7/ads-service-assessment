@@ -2,7 +2,9 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -63,12 +65,27 @@ func parseOptionalInt(query url.Values, name string) (int64, error) {
 // deleted or new ad can take that long to disappear or appear.
 const readCacheControl = "public, max-age=15"
 
-// decodeBody reads the body of a request as one JSON object with no unknown field.
-func decodeBody(_ http.ResponseWriter, r *http.Request, target any) error {
+// maxRequestBodyBytes is well above an import of 1000 ads; it stops unbounded bodies.
+const maxRequestBodyBytes = 1 << 20 // 1 MiB
+
+func decodeBody(rw http.ResponseWriter, r *http.Request, target any) error {
+	r.Body = http.MaxBytesReader(rw, r.Body, maxRequestBodyBytes)
+
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("unable to decode request body: %w", err)
+	}
+
+	// Nothing may follow: a second value is almost always a client bug.
+	var trailing json.RawMessage // accepts any JSON value, so the strictness above does not apply to it
+
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("the body must contain a single JSON object")
+		}
+
 		return fmt.Errorf("unable to decode request body: %w", err)
 	}
 
