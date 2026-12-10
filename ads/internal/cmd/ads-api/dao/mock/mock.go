@@ -4,6 +4,7 @@ package mock
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	adsdao "github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao"
@@ -74,6 +75,20 @@ func (m *Mock) ReserveImport(ctx context.Context, ownerID domain.UserID, key, fi
 // CompleteImport returns the error set on the mock.
 func (m *Mock) CompleteImport(ctx context.Context, ownerID domain.UserID, key string, adIDs []domain.AdID) error {
 	return m.Called(ctx, ownerID, key, adIDs).Error(0)
+}
+
+// LockPublications returns the error set on the mock.
+func (m *Mock) LockPublications(ctx context.Context, ownerID domain.UserID) error {
+	return m.Called(ctx, ownerID).Error(0)
+}
+
+// CountManualAds returns the usage and the error set on the mock.
+func (m *Mock) CountManualAds(ctx context.Context, ownerID domain.UserID, window time.Duration) (adsdao.ManualAdsUsage, error) {
+	args := m.Called(ctx, ownerID, window)
+
+	usage, _ := args.Get(0).(adsdao.ManualAdsUsage)
+
+	return usage, args.Error(1)
 }
 
 // DeleteAd returns the error set on the mock.

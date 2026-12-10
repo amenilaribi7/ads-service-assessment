@@ -156,12 +156,13 @@ func TestCreateAd(t *testing.T) {
 		PriceCents: 15000,
 		PhotoURL:   "https://example.com/bike.jpg",
 		OwnerID:    "user-1",
+		Source:     domain.SourceManual,
 	}
 
 	t.Run("returns generated ID on success", func(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
 
 		got, err := dao.CreateAd(ctx, req)
@@ -175,7 +176,7 @@ func TestCreateAd(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		boom := errors.New("db down")
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnError(boom)
 
 		_, err := dao.CreateAd(ctx, req)
@@ -193,16 +194,17 @@ func TestTransaction(t *testing.T) {
 		PriceCents: 15000,
 		PhotoURL:   "https://example.com/bike.jpg",
 		OwnerID:    "user-1",
+		Source:     domain.SourceManual,
 	}
 
 	t.Run("commits every call made on the transaction", func(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		mock.ExpectBegin()
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(2)))
 		mock.ExpectCommit()
 
@@ -224,7 +226,7 @@ func TestTransaction(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		mock.ExpectBegin()
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
 		mock.ExpectRollback()
 

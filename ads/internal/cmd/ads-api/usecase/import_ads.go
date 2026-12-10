@@ -131,6 +131,7 @@ func storeImportedAds(ctx context.Context, adStore adsdao.Store, req ImportAdsRe
 			PriceCents: ad.PriceCents,
 			PhotoURL:   ad.PhotoURL,
 			OwnerID:    req.OwnerID,
+			Source:     domain.SourceImport, // an import is a separate process: it never counts against the quota of the owner
 		})
 	}
 

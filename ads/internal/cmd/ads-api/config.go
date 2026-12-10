@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao/postgres"
+	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
 
 // Config holds everything the API needs to start. What a deployment really chooses is here; the rest (timeouts of the server, size of a page, ...) is a documented constant.
@@ -23,6 +24,8 @@ type Config struct {
 	IdentityTimeout time.Duration
 	// IdentityCacheTTL is how long a nickname is cached. Zero disables the cache.
 	IdentityCacheTTL time.Duration
+	// PublicationQuota is how many ads a user can publish by hand in any rolling window of time.
+	PublicationQuota domain.PublicationQuota
 }
 
 // loadConfig reads the configuration from the environment. A setting that is present but invalid stops the start with an error naming it, and every invalid setting is reported at once: guessing a default for a value someone wrote on purpose would hide the mistake until it did damage.
@@ -39,6 +42,10 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		IdentityURL:      s.readURL("IDENTITY_URL", "http://localhost:8081"),
 		IdentityTimeout:  s.readDuration("IDENTITY_TIMEOUT", 500*time.Millisecond, time.Millisecond),
 		IdentityCacheTTL: s.readDuration("IDENTITY_CACHE_TTL", time.Minute, 0),
+		PublicationQuota: domain.PublicationQuota{
+			Limit:  s.readInteger("PUBLICATION_QUOTA_LIMIT", domain.DefaultPublicationQuota.Limit, 1),
+			Window: s.readDuration("PUBLICATION_QUOTA_WINDOW", domain.DefaultPublicationQuota.Window, time.Minute),
+		},
 	}
 
 	if err := s.failure(); err != nil {

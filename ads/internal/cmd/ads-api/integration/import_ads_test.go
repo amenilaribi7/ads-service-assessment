@@ -54,6 +54,7 @@ func newEnvironment(t *testing.T) environment {
 
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM ads WHERE user_id = $1::uuid`, string(owner))
+		_, _ = db.ExecContext(ctx, `DELETE FROM deleted_ads WHERE user_id = $1::uuid`, string(owner))
 		_, _ = db.ExecContext(ctx, `DELETE FROM ad_imports WHERE user_id = $1::uuid`, string(owner))
 		_ = db.Close()
 		_ = dao.Close()
@@ -143,7 +144,7 @@ func TestBulkInsertKeepsTheOrderOfTheRequests(t *testing.T) {
 
 	requests := make([]adsdao.CreateAdRequest, 0, 50)
 	for _, ad := range adsOf(50) {
-		requests = append(requests, adsdao.CreateAdRequest{Title: ad.Title, PriceCents: ad.PriceCents, PhotoURL: ad.PhotoURL, OwnerID: env.owner})
+		requests = append(requests, adsdao.CreateAdRequest{Title: ad.Title, PriceCents: ad.PriceCents, PhotoURL: ad.PhotoURL, OwnerID: env.owner, Source: domain.SourceImport})
 	}
 
 	adIDs, err := env.dao.CreateAds(ctx, requests)

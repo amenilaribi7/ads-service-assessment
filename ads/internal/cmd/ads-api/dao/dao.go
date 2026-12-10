@@ -3,6 +3,7 @@ package dao
 
 import (
 	"context"
+	"time"
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
@@ -45,9 +46,26 @@ type ImportReservation struct {
 	PreviousAdIDs       []domain.AdID
 }
 
-// Tx is a Store and an ImportLedger, scoped to an opened transaction.
+// PublicationQuota supports the limit on the ads a user can publish by hand. Like ImportLedger it only makes sense inside a transaction: counting and then inserting is a race unless the owner's publications are serialised for the whole transaction.
+type PublicationQuota interface {
+	// LockPublications makes the publications of one owner wait for each other until the end of the transaction: a second call for the same owner blocks until the first transaction commits or rolls back, and then sees its ads. Only that owner is slowed down.
+	LockPublications(ctx context.Context, ownerID domain.UserID) error
+	// CountManualAds counts the ads the owner published by hand in the last window, imported ads and deleted ads excluded. The window is measured with the clock of the database, the one that stamped created_at.
+	CountManualAds(ctx context.Context, ownerID domain.UserID, window time.Duration) (ManualAdsUsage, error)
+}
+
+// ManualAdsUsage is what an owner published by hand in a window.
+type ManualAdsUsage struct {
+	// Count is the number of ads published by hand in the window.
+	Count int
+	// OldestLeavesWindowIn is the time before the oldest of them leaves the window. Zero when Count is zero.
+	OldestLeavesWindowIn time.Duration
+}
+
+// Tx is a Store, an ImportLedger and a PublicationQuota, scoped to an opened transaction.
 type Tx interface {
 	Store
+	PublicationQuota
 	ImportLedger
 	// Commit applies every change made through the transaction.
 	Commit() error
@@ -74,6 +92,8 @@ type CreateAdRequest struct {
 	PriceCents int64
 	PhotoURL   string
 	OwnerID    domain.UserID
+	// Source says how the ad is published. It is required: the quota counts the manual ones only.
+	Source domain.AdSource
 }
 
 // ErrNotFound is returned when no ad matches the requested identifier.

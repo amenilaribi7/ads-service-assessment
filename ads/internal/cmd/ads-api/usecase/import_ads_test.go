@@ -21,8 +21,8 @@ var (
 	scooter = usecase.ImportedAd{Title: "scooter", PriceCents: 8000, PhotoURL: "https://example.com/scooter.jpg"}
 
 	bikeAndScooter = []adsdao.CreateAdRequest{
-		{Title: "bike", PriceCents: 5000, PhotoURL: "https://example.com/bike.jpg", OwnerID: importOwner},
-		{Title: "scooter", PriceCents: 8000, PhotoURL: "https://example.com/scooter.jpg", OwnerID: importOwner},
+		{Title: "bike", PriceCents: 5000, PhotoURL: "https://example.com/bike.jpg", OwnerID: importOwner, Source: domain.SourceImport},
+		{Title: "scooter", PriceCents: 8000, PhotoURL: "https://example.com/scooter.jpg", OwnerID: importOwner, Source: domain.SourceImport},
 	}
 )
 

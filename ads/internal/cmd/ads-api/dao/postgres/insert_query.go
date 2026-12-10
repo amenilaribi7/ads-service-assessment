@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	columnsPerAd = 4
-	// maxAdsPerInsert keeps the statement far below the 65 535 parameters PostgreSQL accepts (4 per ad). Callers cap their batches much lower: this is a safety net, not a quota.
+	columnsPerAd = 5
+	// maxAdsPerInsert keeps the statement far below the 65 535 parameters PostgreSQL accepts (5 per ad). Callers cap their batches much lower: this is a safety net, not a quota.
 	maxAdsPerInsert = 10_000
 )
 
@@ -17,7 +17,7 @@ const (
 func buildInsertAdsQuery(reqs []adsdao.CreateAdRequest) (string, []any) {
 	var query strings.Builder
 
-	query.WriteString("INSERT INTO ads (title, price_cents, photo_url, user_id) VALUES ")
+	query.WriteString("INSERT INTO ads (title, price_cents, photo_url, user_id, source) VALUES ")
 
 	args := make([]any, 0, len(reqs)*columnsPerAd)
 
@@ -27,9 +27,9 @@ func buildInsertAdsQuery(reqs []adsdao.CreateAdRequest) (string, []any) {
 		}
 
 		first := i*columnsPerAd + 1
-		fmt.Fprintf(&query, "($%d, $%d, $%d, $%d::uuid)", first, first+1, first+2, first+3)
+		fmt.Fprintf(&query, "($%d, $%d, $%d, $%d::uuid, $%d)", first, first+1, first+2, first+3, first+4)
 
-		args = append(args, req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID))
+		args = append(args, req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source))
 	}
 
 	query.WriteString(" RETURNING id")

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
 
 // environment is a getenv backed by a map.
@@ -25,6 +26,7 @@ func TestLoadConfig(t *testing.T) {
 		assert.Equal(t, "http://localhost:8081", cfg.IdentityURL)
 		assert.Equal(t, 500*time.Millisecond, cfg.IdentityTimeout)
 		assert.Equal(t, time.Minute, cfg.IdentityCacheTTL)
+		assert.Equal(t, domain.DefaultPublicationQuota, cfg.PublicationQuota, "five ads in a rolling 24 hours")
 	})
 
 	t.Run("every setting can be chosen", func(t *testing.T) {
@@ -35,6 +37,9 @@ func TestLoadConfig(t *testing.T) {
 			"IDENTITY_URL":       "https://users.internal",
 			"IDENTITY_TIMEOUT":   "250ms",
 			"IDENTITY_CACHE_TTL": "5m",
+
+			"PUBLICATION_QUOTA_LIMIT":  "20",
+			"PUBLICATION_QUOTA_WINDOW": "168h",
 		}))
 
 		require.NoError(t, err)
@@ -44,6 +49,17 @@ func TestLoadConfig(t *testing.T) {
 		assert.Equal(t, "https://users.internal", cfg.IdentityURL)
 		assert.Equal(t, 250*time.Millisecond, cfg.IdentityTimeout)
 		assert.Equal(t, 5*time.Minute, cfg.IdentityCacheTTL)
+		assert.Equal(t, domain.PublicationQuota{Limit: 20, Window: 168 * time.Hour}, cfg.PublicationQuota)
+	})
+
+	t.Run("the limit and the window of the quota can be chosen one at a time", func(t *testing.T) {
+		onlyLimit, err := loadConfig(environment(map[string]string{"PUBLICATION_QUOTA_LIMIT": "3"}))
+		require.NoError(t, err)
+		assert.Equal(t, domain.PublicationQuota{Limit: 3, Window: 24 * time.Hour}, onlyLimit.PublicationQuota)
+
+		onlyWindow, err := loadConfig(environment(map[string]string{"PUBLICATION_QUOTA_WINDOW": "1h"}))
+		require.NoError(t, err)
+		assert.Equal(t, domain.PublicationQuota{Limit: 5, Window: time.Hour}, onlyWindow.PublicationQuota)
 	})
 
 	t.Run("a small pool never keeps more idle connections than it may open", func(t *testing.T) {
@@ -78,6 +94,10 @@ func TestLoadConfig(t *testing.T) {
 		"a pool with no connection":                    {"DB_MAX_OPEN_CONNS", "0", "too small"},
 		"an identity address without a scheme":         {"IDENTITY_URL", "localhost:8081", "not an absolute http or https URL"},
 		"an identity address that is not http":         {"IDENTITY_URL", "ftp://users", "not an absolute http or https URL"},
+		"a quota that allows no ad":                    {"PUBLICATION_QUOTA_LIMIT", "0", "too small"},
+		"a quota limit that is not a number":           {"PUBLICATION_QUOTA_LIMIT", "five", "not an integer"},
+		"a quota window written with a day unit":       {"PUBLICATION_QUOTA_WINDOW", "1d", "not a duration"},
+		"a quota window shorter than a minute":         {"PUBLICATION_QUOTA_WINDOW", "30s", "too short"},
 	}
 
 	for name, tc := range invalid {
@@ -92,12 +112,13 @@ func TestLoadConfig(t *testing.T) {
 
 	t.Run("reports every problem at once, not one per restart", func(t *testing.T) {
 		_, err := loadConfig(environment(map[string]string{
-			"IDENTITY_TIMEOUT": "fast", "DB_MAX_OPEN_CONNS": "0", "IDENTITY_URL": "nowhere",
+			"IDENTITY_TIMEOUT": "fast", "DB_MAX_OPEN_CONNS": "0", "IDENTITY_URL": "nowhere", "PUBLICATION_QUOTA_LIMIT": "0",
 		}))
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "IDENTITY_TIMEOUT")
 		assert.Contains(t, err.Error(), "DB_MAX_OPEN_CONNS")
 		assert.Contains(t, err.Error(), "IDENTITY_URL")
+		assert.Contains(t, err.Error(), "PUBLICATION_QUOTA_LIMIT")
 	})
 }

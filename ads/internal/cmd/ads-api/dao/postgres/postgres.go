@@ -175,12 +175,12 @@ func (d *DAO) GetAdByID(ctx context.Context, id domain.AdID) (domain.Ad, error) 
 // CreateAd inserts an ad and returns its generated identifier.
 func (d *DAO) CreateAd(ctx context.Context, req adsdao.CreateAdRequest) (domain.AdID, error) {
 	const query = `
-		INSERT INTO ads (title, price_cents, photo_url, user_id)
-		VALUES ($1, $2, $3, $4::uuid)
+		INSERT INTO ads (title, price_cents, photo_url, user_id, source)
+		VALUES ($1, $2, $3, $4::uuid, $5)
 		RETURNING id`
 
 	var id domain.AdID
-	err := d.runner().QueryRowContext(ctx, query, req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).Scan(&id)
+	err := d.runner().QueryRowContext(ctx, query, req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("unable to create ad: %w", err)
 	}
@@ -237,10 +237,10 @@ func (d *DAO) DeleteAd(ctx context.Context, id domain.AdID) error {
 	const query = `
 		WITH deleted AS (
 			DELETE FROM ads WHERE id = $1
-			RETURNING id, title, price_cents, photo_url, user_id, created_at
+			RETURNING id, title, price_cents, photo_url, user_id, created_at, source
 		)
-		INSERT INTO deleted_ads (id, title, price_cents, photo_url, user_id, created_at)
-		SELECT id, title, price_cents, photo_url, user_id, created_at FROM deleted`
+		INSERT INTO deleted_ads (id, title, price_cents, photo_url, user_id, created_at, source)
+		SELECT id, title, price_cents, photo_url, user_id, created_at, source FROM deleted`
 
 	result, err := d.runner().ExecContext(ctx, query, int64(id))
 	if err != nil {

@@ -158,8 +158,8 @@ func TestHandlersReturnReadableProblems(t *testing.T) {
 	})
 
 	t.Run("create: invalid values answer 422 with the fields", func(t *testing.T) {
-		srv := newCreateAdServer(func(context.Context, usecase.CreateAdRequest) (domain.AdID, error) {
-			return domain.AdID(0), domain.ValidateNewAd(-1, "x")
+		srv := newCreateAdServer(func(context.Context, usecase.CreateAdRequest) (usecase.CreateAdResult, error) {
+			return usecase.CreateAdResult{}, domain.ValidateNewAd(-1, "x")
 		})
 		defer srv.Close()
 
@@ -174,10 +174,10 @@ func TestHandlersReturnReadableProblems(t *testing.T) {
 	})
 
 	t.Run("create: unreadable body answers 400 with the reason", func(t *testing.T) {
-		srv := newCreateAdServer(func(context.Context, usecase.CreateAdRequest) (domain.AdID, error) {
+		srv := newCreateAdServer(func(context.Context, usecase.CreateAdRequest) (usecase.CreateAdResult, error) {
 			t.Fatal("usecase should not be called")
 
-			return domain.AdID(0), nil
+			return usecase.CreateAdResult{}, nil
 		})
 		defer srv.Close()
 
