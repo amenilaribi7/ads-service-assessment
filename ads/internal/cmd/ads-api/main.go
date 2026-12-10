@@ -7,8 +7,10 @@ import (
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao/postgres"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/http"
+	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/identity"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/usecase"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/common/httpserver"
+	usersapi "github.mpi-internal.com/leboncoin/backend-hiring-assessment/users/pkg/api"
 )
 
 func main() {
@@ -38,11 +40,36 @@ func run() error {
 		}
 	}()
 
+	// One directory for every use case, so that they share its cache.
+	users := newUserDirectories(cfg)
+
 	router := http.NewRouter(http.Usecases{
-		CreateAd: usecase.NewCreateAdFunc(adDAO),
-		GetAd:    usecase.NewGetAdByIDFunc(adDAO),
-		ListAds:  usecase.NewListAdsFunc(adDAO),
+		CreateAd: usecase.NewCreateAdFunc(adDAO, users.writes),
+		DeleteAd: usecase.NewDeleteAdFunc(adDAO),
+		GetAd:    usecase.NewGetAdByIDFunc(adDAO, users.reads),
+		ListAds:  usecase.NewListAdsFunc(adDAO, users.reads),
 	}, slog.Default())
 
 	return httpserver.Run(ctx, cfg.HTTPAddr, router)
+}
+
+// userDirectories are the two ways the use cases reach the users service: reads tolerate a remembered
+// "not found", writes must not refuse a user who has just signed up.
+type userDirectories struct {
+	reads  usecase.UserDirectory
+	writes usecase.UserDirectory
+}
+
+func newUserDirectories(cfg Config) userDirectories {
+	var directory usecase.UserDirectory = identity.NewDirectory(
+		usersapi.NewClient(cfg.IdentityURL, cfg.IdentityTimeout),
+	)
+
+	if cfg.IdentityCacheTTL <= 0 {
+		return userDirectories{reads: directory, writes: directory}
+	}
+
+	cache := identity.NewCache(directory, cfg.IdentityCacheTTL)
+
+	return userDirectories{reads: cache, writes: cache.ForWrites()}
 }

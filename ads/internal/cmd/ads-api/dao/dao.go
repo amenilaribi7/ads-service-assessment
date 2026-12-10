@@ -12,8 +12,9 @@ type Store interface {
 	CreateAd(ctx context.Context, req CreateAdRequest) (domain.AdID, error)
 	// GetAdByID returns a single ad, or ErrNotFound.
 	GetAdByID(ctx context.Context, id domain.AdID) (domain.Ad, error)
-	// SearchAds returns all ads matching the filters.
 	SearchAds(ctx context.Context, req SearchAdsRequest) ([]domain.Ad, error)
+	// DeleteAd archives and removes an ad, or returns ErrNotFound.
+	DeleteAd(ctx context.Context, id domain.AdID) error
 }
 
 // DAO stores and retrieves ads.
@@ -32,12 +33,14 @@ type Tx interface {
 	Rollback() error
 }
 
-// SearchAdsRequest describes an ad search. Nil pointers and empty strings mean "no filter on this field".
 type SearchAdsRequest struct {
+	// OwnerID must be a valid UUID when set: it is compared as a uuid so the owner index is used.
 	OwnerID       domain.UserID
 	MinPriceCents int64
 	MaxPriceCents int64
 	Title         string
+	After         *domain.AdCursor
+	Limit         int
 }
 
 // CreateAdRequest carries the data needed to create an ad.
@@ -48,12 +51,8 @@ type CreateAdRequest struct {
 	OwnerID    domain.UserID
 }
 
-const (
-	// ErrNotFound is returned when no ad matches the requested identifier.
-	ErrNotFound sentinelError = "ad not found"
-	// ErrUnknownOwner is returned when an ad references a user that does not exist.
-	ErrUnknownOwner sentinelError = "unknown owner"
-)
+// ErrNotFound is returned when no ad matches the requested identifier.
+const ErrNotFound sentinelError = "ad not found"
 
 type sentinelError string
 

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver of database/sql
 	adsdao "github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
@@ -123,22 +122,14 @@ func (d *DAO) Rollback() error {
 	return nil
 }
 
-// SearchAds returns all ads matching the filters.
 func (d *DAO) SearchAds(ctx context.Context, req adsdao.SearchAdsRequest) ([]domain.Ad, error) {
-	const query = `
-		SELECT ` + adColumns + `
-		FROM ads
-		WHERE ($1 = '' OR user_id::text = $1)
-		  AND ($2 = 0 OR price_cents >= $2)
-		  AND ($3 = 0 OR price_cents <= $3)
-		  AND ($4 = '' OR title ILIKE '%' || $4 || '%')`
+	if req.Limit <= 0 {
+		return nil, fmt.Errorf("unable to search ads: limit must be positive, got %d", req.Limit)
+	}
 
-	rows, err := d.runner().QueryContext(ctx, query,
-		req.OwnerID,
-		req.MinPriceCents,
-		req.MaxPriceCents,
-		req.Title,
-	)
+	query, args := buildSearchQuery(req)
+
+	rows, err := d.runner().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("unable to search ads: %w", err)
 	}
@@ -183,15 +174,38 @@ func (d *DAO) CreateAd(ctx context.Context, req adsdao.CreateAdRequest) (domain.
 	var id domain.AdID
 	err := d.runner().QueryRowContext(ctx, query, req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).Scan(&id)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
-			return 0, fmt.Errorf("unable to create ad: %w", adsdao.ErrUnknownOwner)
-		}
-
 		return 0, fmt.Errorf("unable to create ad: %w", err)
 	}
 
 	return id, nil
+}
+
+// DeleteAd moves the row to deleted_ads, with its deletion date, in one statement: an ad is
+// never lost without its record. dao.ErrNotFound if absent.
+func (d *DAO) DeleteAd(ctx context.Context, id domain.AdID) error {
+	const query = `
+		WITH deleted AS (
+			DELETE FROM ads WHERE id = $1
+			RETURNING id, title, price_cents, photo_url, user_id, created_at
+		)
+		INSERT INTO deleted_ads (id, title, price_cents, photo_url, user_id, created_at)
+		SELECT id, title, price_cents, photo_url, user_id, created_at FROM deleted`
+
+	result, err := d.runner().ExecContext(ctx, query, int64(id))
+	if err != nil {
+		return fmt.Errorf("unable to delete ad: %w", err)
+	}
+
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("unable to count deleted ads: %w", err)
+	}
+
+	if deleted == 0 {
+		return fmt.Errorf("unable to delete ad: %w", adsdao.ErrNotFound)
+	}
+
+	return nil
 }
 
 func scanAd(row *sql.Row) (domain.Ad, error) {

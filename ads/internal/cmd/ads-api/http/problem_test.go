@@ -45,8 +45,10 @@ func TestWriteError(t *testing.T) {
 		wantStatus int
 		wantCode   string
 	}{
-		"not found":     {fmt.Errorf("unable to get ad: %w", adsdao.ErrNotFound), http.StatusNotFound, "ad_not_found"},
-		"unknown owner": {fmt.Errorf("wrapped: %w", adsdao.ErrUnknownOwner), http.StatusUnauthorized, "unknown_user"},
+		"not found":          {fmt.Errorf("unable to get ad: %w", adsdao.ErrNotFound), http.StatusNotFound, "ad_not_found"},
+		"forbidden":          {fmt.Errorf("wrapped: %w", domain.ErrForbidden), http.StatusForbidden, "forbidden"},
+		"unknown user":       {fmt.Errorf("wrapped: %w", domain.ErrUserNotFound), http.StatusUnauthorized, "unknown_user"},
+		"users service down": {fmt.Errorf("wrapped: %w", domain.ErrUserServiceUnavailable), http.StatusServiceUnavailable, "users_service_unavailable"},
 		"validation": {
 			&domain.ValidationError{Fields: []domain.FieldError{{Field: "title", Message: "must not be blank"}}},
 			http.StatusUnprocessableEntity, "invalid_input",
@@ -99,8 +101,8 @@ func TestWriteError(t *testing.T) {
 
 func TestHandlersReturnReadableProblems(t *testing.T) {
 	t.Run("get ad: not found explains itself", func(t *testing.T) {
-		srv := newGetAdServer(func(context.Context, domain.AdID) (domain.Ad, error) {
-			return domain.Ad{}, fmt.Errorf("unable to get ad 9: %w", adsdao.ErrNotFound)
+		srv := newGetAdServer(func(context.Context, domain.AdID) (usecase.AdDetails, error) {
+			return usecase.AdDetails{}, fmt.Errorf("unable to get ad 9: %w", adsdao.ErrNotFound)
 		})
 		defer srv.Close()
 
@@ -113,10 +115,10 @@ func TestHandlersReturnReadableProblems(t *testing.T) {
 	})
 
 	t.Run("get ad: rejects a non numeric id", func(t *testing.T) {
-		srv := newGetAdServer(func(context.Context, domain.AdID) (domain.Ad, error) {
+		srv := newGetAdServer(func(context.Context, domain.AdID) (usecase.AdDetails, error) {
 			t.Fatal("usecase should not be called")
 
-			return domain.Ad{}, nil
+			return usecase.AdDetails{}, nil
 		})
 		defer srv.Close()
 
@@ -133,10 +135,10 @@ func TestHandlersReturnReadableProblems(t *testing.T) {
 	})
 
 	t.Run("list: names the bad query parameter", func(t *testing.T) {
-		srv := newListAdsServer(func(context.Context, usecase.ListAdsRequest) ([]domain.Ad, error) {
+		srv := newListAdsServer(func(context.Context, usecase.ListAdsRequest) (usecase.AdsPage, error) {
 			t.Fatal("usecase should not be called")
 
-			return nil, nil
+			return usecase.AdsPage{}, nil
 		})
 		defer srv.Close()
 
@@ -192,8 +194,8 @@ func TestHandlersReturnReadableProblems(t *testing.T) {
 
 func TestNewRouterAddsRequestIDAndKeepsRoutes(t *testing.T) {
 	router := NewRouter(Usecases{
-		GetAd: func(context.Context, domain.AdID) (domain.Ad, error) {
-			return domain.Ad{}, adsdao.ErrNotFound
+		GetAd: func(context.Context, domain.AdID) (usecase.AdDetails, error) {
+			return usecase.AdDetails{}, adsdao.ErrNotFound
 		},
 	}, discardLogger())
 
