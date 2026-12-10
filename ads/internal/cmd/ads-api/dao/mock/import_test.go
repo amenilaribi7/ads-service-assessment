@@ -2,6 +2,7 @@ package mock_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,4 +32,16 @@ func TestMock_ImportLedger(t *testing.T) {
 	assert.True(t, reservation.Reserved)
 
 	require.NoError(t, m.CompleteImport(ctx, "u1", "k", []domain.AdID{4}))
+}
+
+func TestMock_PublicationQuota(t *testing.T) {
+	m := mock.New(t)
+	m.On("LockPublications", ctx, domain.UserID("u1")).Return(nil)
+	m.On("CountManualAds", ctx, domain.UserID("u1"), time.Hour).Return(adsdao.ManualAdsUsage{Count: 2}, nil)
+
+	require.NoError(t, m.LockPublications(ctx, "u1"))
+
+	usage, err := m.CountManualAds(ctx, "u1", time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, 2, usage.Count)
 }

@@ -23,11 +23,16 @@ func writeBodyError(rw http.ResponseWriter, err error) {
 // writeError turns use-case errors into responses; unexpected ones are logged and become a
 // generic 500 so internals never leak.
 func writeError(rw http.ResponseWriter, r *http.Request, err error) {
-	var validationErr *domain.ValidationError
+	var (
+		validationErr *domain.ValidationError
+		quotaErr      *domain.QuotaExceededError
+	)
 
 	switch {
 	case errors.As(err, &validationErr):
 		writeValidationError(rw, validationErr)
+	case errors.As(err, &quotaErr):
+		writeQuotaExceeded(rw, quotaErr.Status)
 	case errors.Is(err, domain.ErrForbidden):
 		problem.Write(rw, http.StatusForbidden, "forbidden", "only the owner of an ad can do this")
 	case errors.Is(err, adsdao.ErrNotFound):

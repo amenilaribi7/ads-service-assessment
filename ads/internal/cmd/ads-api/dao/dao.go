@@ -48,9 +48,23 @@ type ImportReservation struct {
 	PreviousAdIDs       []domain.AdID
 }
 
-// Tx is a Store and an ImportLedger, scoped to an opened transaction.
+// PublicationQuota supports the limit on manual publications. Transaction only: counting then
+// inserting is a race unless the owner's publications are serialised.
+type PublicationQuota interface {
+	LockPublications(ctx context.Context, ownerID domain.UserID) error
+	// CountManualAds counts the owner's manual ads in the last window (imported and deleted excluded),
+	// using the database clock, which stamped created_at.
+	CountManualAds(ctx context.Context, ownerID domain.UserID, window time.Duration) (ManualAdsUsage, error)
+}
+
+type ManualAdsUsage struct {
+	Count                int
+	OldestLeavesWindowIn time.Duration
+}
+
 type Tx interface {
 	Store
+	PublicationQuota
 	ImportLedger
 	// Commit applies every change made through the transaction.
 	Commit() error
@@ -74,6 +88,8 @@ type CreateAdRequest struct {
 	PriceCents int64
 	PhotoURL   string
 	OwnerID    domain.UserID
+	// Source is required: the quota counts the manual ads only.
+	Source domain.AdSource
 }
 
 // ErrNotFound is returned when no ad matches the requested identifier.

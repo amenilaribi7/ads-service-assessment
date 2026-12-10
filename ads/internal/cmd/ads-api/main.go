@@ -49,7 +49,7 @@ func run() error {
 	users := newUserDirectories(cfg)
 
 	router := http.NewRouter(http.Usecases{
-		CreateAd:  usecase.NewCreateAdFunc(adDAO, users.writes),
+		CreateAd:  usecase.NewCreateAdFunc(adDAO, users.writes, cfg.PublicationQuota),
 		DeleteAd:  usecase.NewDeleteAdFunc(adDAO),
 		GetAd:     usecase.NewGetAdByIDFunc(adDAO, users.reads),
 		ImportAds: usecase.NewImportAdsFunc(adDAO, users.writes),

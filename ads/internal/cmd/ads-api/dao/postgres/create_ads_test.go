@@ -13,7 +13,7 @@ import (
 )
 
 func adRequest(title string, priceCents int64) adsdao.CreateAdRequest {
-	return adsdao.CreateAdRequest{Title: title, PriceCents: priceCents, PhotoURL: "https://example.com/" + title + ".jpg", OwnerID: "u1"}
+	return adsdao.CreateAdRequest{Title: title, PriceCents: priceCents, PhotoURL: "https://example.com/" + title + ".jpg", OwnerID: "u1", Source: domain.SourceImport}
 }
 
 func TestBuildInsertAdsQuery(t *testing.T) {
@@ -21,11 +21,11 @@ func TestBuildInsertAdsQuery(t *testing.T) {
 		query, args := buildInsertAdsQuery([]adsdao.CreateAdRequest{adRequest("bike", 100), adRequest("scooter", 200)})
 
 		assert.Equal(t,
-			"INSERT INTO ads (title, price_cents, photo_url, user_id) VALUES ($1, $2, $3, $4::uuid), ($5, $6, $7, $8::uuid) RETURNING id",
+			"INSERT INTO ads (title, price_cents, photo_url, user_id, source) VALUES ($1, $2, $3, $4::uuid, $5), ($6, $7, $8, $9::uuid, $10) RETURNING id",
 			query)
 		assert.Equal(t, []any{
-			"bike", int64(100), "https://example.com/bike.jpg", "u1",
-			"scooter", int64(200), "https://example.com/scooter.jpg", "u1",
+			"bike", int64(100), "https://example.com/bike.jpg", "u1", "import",
+			"scooter", int64(200), "https://example.com/scooter.jpg", "u1", "import",
 		}, args)
 	})
 

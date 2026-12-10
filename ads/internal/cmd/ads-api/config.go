@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao/postgres"
+	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
 
 // Config holds what a deployment chooses; the rest is a documented constant.
@@ -20,6 +21,7 @@ type Config struct {
 	// IdentityTimeout is short: a slow users service must not slow down ad reads.
 	IdentityTimeout  time.Duration
 	IdentityCacheTTL time.Duration
+	PublicationQuota domain.PublicationQuota
 }
 
 func loadConfig(getenv func(string) string) (Config, error) {
@@ -35,6 +37,10 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		IdentityURL:      s.readURL("IDENTITY_URL", "http://localhost:8081"),
 		IdentityTimeout:  s.readDuration("IDENTITY_TIMEOUT", 500*time.Millisecond, time.Millisecond),
 		IdentityCacheTTL: s.readDuration("IDENTITY_CACHE_TTL", time.Minute, 0),
+		PublicationQuota: domain.PublicationQuota{
+			Limit:  s.readInteger("PUBLICATION_QUOTA_LIMIT", domain.DefaultPublicationQuota.Limit, 1),
+			Window: s.readDuration("PUBLICATION_QUOTA_WINDOW", domain.DefaultPublicationQuota.Window, time.Minute),
+		},
 	}
 
 	if err := s.failure(); err != nil {

@@ -3,6 +3,7 @@ package mock
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	adsdao "github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao"
@@ -78,6 +79,18 @@ func (m *Mock) PurgeExpiredImports(ctx context.Context) (int64, error) {
 	purged, _ := args.Get(0).(int64)
 
 	return purged, args.Error(1)
+}
+
+func (m *Mock) LockPublications(ctx context.Context, ownerID domain.UserID) error {
+	return m.Called(ctx, ownerID).Error(0)
+}
+
+func (m *Mock) CountManualAds(ctx context.Context, ownerID domain.UserID, window time.Duration) (adsdao.ManualAdsUsage, error) {
+	args := m.Called(ctx, ownerID, window)
+
+	usage, _ := args.Get(0).(adsdao.ManualAdsUsage)
+
+	return usage, args.Error(1)
 }
 
 func (m *Mock) DeleteAd(ctx context.Context, id domain.AdID) error {
