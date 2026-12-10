@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver of database/sql
@@ -178,6 +179,49 @@ func (d *DAO) CreateAd(ctx context.Context, req adsdao.CreateAdRequest) (domain.
 	}
 
 	return id, nil
+}
+
+// The sequence hands out values in listed order, so sorting the returned ids restores request
+// order whatever order PostgreSQL returns rows in (checked by an integration test).
+func (d *DAO) CreateAds(ctx context.Context, reqs []adsdao.CreateAdRequest) ([]domain.AdID, error) {
+	if len(reqs) == 0 {
+		return []domain.AdID{}, nil
+	}
+
+	if len(reqs) > maxAdsPerInsert {
+		return nil, fmt.Errorf("unable to create ads: %d ads in one statement, the maximum is %d", len(reqs), maxAdsPerInsert)
+	}
+
+	query, args := buildInsertAdsQuery(reqs)
+
+	rows, err := d.runner().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("unable to create ads: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	adIDs := make([]domain.AdID, 0, len(reqs))
+
+	for rows.Next() {
+		var adID domain.AdID
+		if err := rows.Scan(&adID); err != nil {
+			return nil, fmt.Errorf("unable to read a created ad id: %w", err)
+		}
+
+		adIDs = append(adIDs, adID)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("unable to read the created ad ids: %w", err)
+	}
+
+	if len(adIDs) != len(reqs) {
+		return nil, fmt.Errorf("unable to create ads: %d ads requested, %d created", len(reqs), len(adIDs))
+	}
+
+	slices.Sort(adIDs)
+
+	return adIDs, nil
 }
 
 // DeleteAd moves the row to deleted_ads, with its deletion date, in one statement: an ad is

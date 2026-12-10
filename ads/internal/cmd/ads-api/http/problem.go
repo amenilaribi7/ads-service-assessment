@@ -32,6 +32,9 @@ func writeError(rw http.ResponseWriter, r *http.Request, err error) {
 		problem.Write(rw, http.StatusForbidden, "forbidden", "only the owner of an ad can do this")
 	case errors.Is(err, adsdao.ErrNotFound):
 		problem.Write(rw, http.StatusNotFound, "ad_not_found", "no ad matches the given id")
+	case errors.Is(err, domain.ErrIdempotencyKeyReused):
+		problem.Write(rw, http.StatusUnprocessableEntity, "idempotency_key_reused",
+			"this Idempotency-Key was already used for a different request; use a new key for new ads")
 	case errors.Is(err, domain.ErrUserNotFound):
 		problem.Write(rw, http.StatusUnauthorized, "unknown_user", "the authenticated user does not exist")
 	case errors.Is(err, domain.ErrUserServiceUnavailable):

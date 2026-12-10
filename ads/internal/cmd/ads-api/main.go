@@ -40,14 +40,20 @@ func run() error {
 		}
 	}()
 
+	purgeCtx, stopPurge := context.WithCancel(ctx)
+	defer stopPurge()
+
+	go purgeExpiredImportsEvery(purgeCtx, adDAO, importPurgeInterval)
+
 	// One directory for every use case, so that they share its cache.
 	users := newUserDirectories(cfg)
 
 	router := http.NewRouter(http.Usecases{
-		CreateAd: usecase.NewCreateAdFunc(adDAO, users.writes),
-		DeleteAd: usecase.NewDeleteAdFunc(adDAO),
-		GetAd:    usecase.NewGetAdByIDFunc(adDAO, users.reads),
-		ListAds:  usecase.NewListAdsFunc(adDAO, users.reads),
+		CreateAd:  usecase.NewCreateAdFunc(adDAO, users.writes),
+		DeleteAd:  usecase.NewDeleteAdFunc(adDAO),
+		GetAd:     usecase.NewGetAdByIDFunc(adDAO, users.reads),
+		ImportAds: usecase.NewImportAdsFunc(adDAO, users.writes),
+		ListAds:   usecase.NewListAdsFunc(adDAO, users.reads),
 	}, slog.Default())
 
 	return httpserver.Run(ctx, cfg.HTTPAddr, router)

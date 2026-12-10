@@ -6,9 +6,33 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
+
+const (
+	headerIdempotencyKey     = "Idempotency-Key"
+	headerIdempotentReplayed = "Idempotent-Replayed"
+	maxIdempotencyKeyLength  = 128
+)
+
+// parseIdempotencyKey returns "" (not idempotent) when absent; a key is 1 to 128 visible ASCII
+// characters.
+func parseIdempotencyKey(r *http.Request) (string, error) {
+	key := strings.TrimSpace(r.Header.Get(headerIdempotencyKey))
+	if key == "" {
+		return "", nil
+	}
+
+	if len(key) > maxIdempotencyKeyLength || strings.ContainsFunc(key, isNotVisibleASCII) {
+		return "", fmt.Errorf("header %s must be 1 to %d visible ASCII characters", headerIdempotencyKey, maxIdempotencyKeyLength)
+	}
+
+	return key, nil
+}
+
+func isNotVisibleASCII(c rune) bool { return c < '!' || c > '~' }
 
 func parseAdID(r *http.Request) (domain.AdID, error) {
 	raw := r.PathValue("adID")

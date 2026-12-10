@@ -52,6 +52,34 @@ func (m *Mock) CreateAd(ctx context.Context, req adsdao.CreateAdRequest) (domain
 	return adID, args.Error(1)
 }
 
+func (m *Mock) CreateAds(ctx context.Context, reqs []adsdao.CreateAdRequest) ([]domain.AdID, error) {
+	args := m.Called(ctx, reqs)
+
+	adIDs, _ := args.Get(0).([]domain.AdID)
+
+	return adIDs, args.Error(1)
+}
+
+func (m *Mock) ReserveImport(ctx context.Context, ownerID domain.UserID, key, fingerprint string) (adsdao.ImportReservation, error) {
+	args := m.Called(ctx, ownerID, key, fingerprint)
+
+	reservation, _ := args.Get(0).(adsdao.ImportReservation)
+
+	return reservation, args.Error(1)
+}
+
+func (m *Mock) CompleteImport(ctx context.Context, ownerID domain.UserID, key string, adIDs []domain.AdID) error {
+	return m.Called(ctx, ownerID, key, adIDs).Error(0)
+}
+
+func (m *Mock) PurgeExpiredImports(ctx context.Context) (int64, error) {
+	args := m.Called(ctx)
+
+	purged, _ := args.Get(0).(int64)
+
+	return purged, args.Error(1)
+}
+
 func (m *Mock) DeleteAd(ctx context.Context, id domain.AdID) error {
 	return m.Called(ctx, id).Error(0)
 }
