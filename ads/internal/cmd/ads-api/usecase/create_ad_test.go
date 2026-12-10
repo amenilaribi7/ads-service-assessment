@@ -49,4 +49,17 @@ func TestCreateAd(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorIs(t, err, dbErr)
 	})
+
+	t.Run("an invalid ad is refused before the database", func(t *testing.T) {
+		m := mock.New(t) // no CreateAd expectation: calling the DAO fails the test
+		invalid := ucReq
+		invalid.PriceCents = -1
+		invalid.PhotoURL = "javascript:alert(1)"
+
+		_, err := usecase.NewCreateAdFunc(m)(ctx, invalid)
+
+		var validationErr *domain.ValidationError
+		require.ErrorAs(t, err, &validationErr)
+		assert.Len(t, validationErr.Fields, 2, "every invalid field is reported")
+	})
 }

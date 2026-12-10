@@ -1,3 +1,4 @@
+// Package httpserver runs an HTTP server and stops it gracefully.
 package httpserver
 
 import (

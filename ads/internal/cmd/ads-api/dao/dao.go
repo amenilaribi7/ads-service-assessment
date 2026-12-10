@@ -1,3 +1,4 @@
+// Package dao is how the use cases read and write ads. It only says what can be asked of the storage; how the ads are stored is the business of its implementations.
 package dao
 
 import (

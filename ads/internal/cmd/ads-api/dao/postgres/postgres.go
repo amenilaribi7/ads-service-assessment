@@ -1,3 +1,4 @@
+// Package postgres stores the ads in PostgreSQL. It implements the interfaces of the dao package and owns the SQL, the migrations and the connection pool.
 package postgres
 
 import (
@@ -8,7 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver of database/sql
 	adsdao "github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
@@ -18,7 +19,7 @@ const adColumns = `id, title, price_cents, photo_url, user_id::text, created_at`
 // DAO is a PostgreSQL-backed ad store.
 type DAO struct {
 	db *sql.DB
-	// tx is set when the DAO is scoped to a transaction opened by WithTx.
+	// tx is set when the DAO is scoped to a transaction opened by Begin.
 	tx *sql.Tx
 }
 
@@ -29,16 +30,37 @@ type queryRunner interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// New opens a connection pool to the given DSN and checks that the database is reachable. The caller is responsible for calling Close.
-func New(ctx context.Context, dsn string) (*DAO, error) {
-	db, err := sql.Open("pgx", dsn)
+// Config describes the database and its connection pool.
+type Config struct {
+	// URL is the PostgreSQL connection string.
+	URL string
+	// MaxOpenConns bounds the connections to the database, busy and idle. It is what protects the database from a burst of traffic: requests beyond it wait for a connection.
+	MaxOpenConns int
+	// MaxIdleConns is the number of connections kept open when nothing needs them. It cannot exceed MaxOpenConns.
+	MaxIdleConns int
+	// ConnMaxLifetime is how long a connection is reused before being replaced, which spreads the load again after a database failover.
+	ConnMaxLifetime time.Duration
+}
+
+// DefaultConfig returns the pool settings used when a service does not choose its own.
+func DefaultConfig(url string) Config {
+	return Config{URL: url, MaxOpenConns: 10, MaxIdleConns: 5, ConnMaxLifetime: time.Hour}
+}
+
+// New opens a connection pool and checks that the database is reachable. The caller is responsible for calling Close.
+func New(ctx context.Context, cfg Config) (*DAO, error) {
+	if cfg.MaxOpenConns <= 0 || cfg.MaxIdleConns < 0 || cfg.MaxIdleConns > cfg.MaxOpenConns {
+		return nil, fmt.Errorf("unable to configure the pool: %d open and %d idle connections are not a valid combination", cfg.MaxOpenConns, cfg.MaxIdleConns)
+	}
+
+	db, err := sql.Open("pgx", cfg.URL)
 	if err != nil {
 		return nil, fmt.Errorf("unable to open database: %w", err)
 	}
 
-	db.SetMaxOpenConns(10)
-	db.SetMaxIdleConns(5)
-	db.SetConnMaxLifetime(time.Hour)
+	db.SetMaxOpenConns(cfg.MaxOpenConns)
+	db.SetMaxIdleConns(cfg.MaxIdleConns)
+	db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()

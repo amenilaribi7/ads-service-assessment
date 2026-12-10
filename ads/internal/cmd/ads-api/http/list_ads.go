@@ -2,12 +2,14 @@ package http
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
-	"strconv"
+	"net/url"
 	"time"
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/usecase"
+	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/common/model"
 )
 
 type listAdsItem struct {
@@ -36,40 +38,17 @@ func adToListAdsItem(a domain.Ad) listAdsItem {
 
 func handlerListAds(listAds usecase.ListAdsFunc) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
+		req, err := parseListAdsRequest(r.URL.Query())
+		if err != nil {
+			writeBadRequest(rw, "invalid_query", err.Error())
 
-		req := usecase.ListAdsRequest{
-			Title: q.Get("title"),
-		}
-
-		if raw := q.Get("user_id"); raw != "" {
-			ownerID := domain.UserID(raw)
-			req.OwnerID = ownerID
-		}
-
-		if raw := q.Get("min_price_cents"); raw != "" {
-			v, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil {
-				rw.WriteHeader(http.StatusBadRequest)
-				return
-			}
-
-			req.MinPriceCents = v
-		}
-
-		if raw := q.Get("max_price_cents"); raw != "" {
-			v, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil {
-				rw.WriteHeader(http.StatusBadRequest)
-				return
-			}
-
-			req.MaxPriceCents = v
+			return
 		}
 
 		ads, err := listAds(r.Context(), req)
 		if err != nil {
-			rw.WriteHeader(http.StatusInternalServerError)
+			writeError(rw, r, err)
+
 			return
 		}
 
@@ -81,4 +60,26 @@ func handlerListAds(listAds usecase.ListAdsFunc) http.HandlerFunc {
 		rw.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(rw).Encode(listAdsResponse{Ads: items})
 	}
+}
+
+func parseListAdsRequest(query url.Values) (usecase.ListAdsRequest, error) {
+	req := usecase.ListAdsRequest{Title: query.Get("title")}
+
+	var err error
+
+	if rawOwnerID := query.Get("user_id"); rawOwnerID != "" {
+		if req.OwnerID, err = model.ParseUserID(rawOwnerID); err != nil {
+			return usecase.ListAdsRequest{}, fmt.Errorf("query parameter user_id: %w", err)
+		}
+	}
+
+	if req.MinPriceCents, err = parseOptionalInt(query, "min_price_cents"); err != nil {
+		return usecase.ListAdsRequest{}, err
+	}
+
+	if req.MaxPriceCents, err = parseOptionalInt(query, "max_price_cents"); err != nil {
+		return usecase.ListAdsRequest{}, err
+	}
+
+	return req, nil
 }

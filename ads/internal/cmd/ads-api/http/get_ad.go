@@ -2,11 +2,9 @@ package http
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 
-	adsdao "github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/usecase"
 )
@@ -33,20 +31,16 @@ func adToGetAdResponse(a domain.Ad) getAdResponse {
 
 func handlerGetAd(getAd usecase.GetAdByIDFunc) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
-		adID, err := adIDFromURL(r)
+		adID, err := parseAdID(r)
 		if err != nil {
-			rw.WriteHeader(http.StatusBadRequest)
+			writeBadRequest(rw, "invalid_ad_id", err.Error())
 
 			return
 		}
 
 		ad, err := getAd(r.Context(), adID)
 		if err != nil {
-			if errors.Is(err, adsdao.ErrNotFound) {
-				rw.WriteHeader(http.StatusNotFound)
-			} else {
-				rw.WriteHeader(http.StatusInternalServerError)
-			}
+			writeError(rw, r, err)
 
 			return
 		}

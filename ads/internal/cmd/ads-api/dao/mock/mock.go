@@ -1,3 +1,4 @@
+// Package mock holds the testify mock of the ad storage, for the tests of the use cases.
 package mock
 
 import (

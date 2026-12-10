@@ -4,23 +4,40 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
 
-func adIDFromURL(r *http.Request) (domain.AdID, error) {
+func parseAdID(r *http.Request) (domain.AdID, error) {
 	raw := r.PathValue("adID")
 
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("ad id %q is not a number", raw)
+		return 0, fmt.Errorf("ad id %q must be an integer", raw)
 	}
 
 	return domain.AdID(id), nil
 }
 
-func decodeBody(r *http.Request, target any) error {
+// parseOptionalInt reads an integer query parameter. It returns 0 when the parameter is absent.
+func parseOptionalInt(query url.Values, name string) (int64, error) {
+	raw := query.Get(name)
+	if raw == "" {
+		return 0, nil
+	}
+
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("query parameter %s must be an integer, got %q", name, raw)
+	}
+
+	return value, nil
+}
+
+// decodeBody reads the body of a request as one JSON object with no unknown field.
+func decodeBody(_ http.ResponseWriter, r *http.Request, target any) error {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 
