@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver of database/sql
@@ -185,6 +186,50 @@ func (d *DAO) CreateAd(ctx context.Context, req adsdao.CreateAdRequest) (domain.
 	}
 
 	return id, nil
+}
+
+// CreateAds inserts several ads with a single statement and returns their identifiers in the order of the requests.
+//
+// The identifiers come from a sequence that hands out its values to the rows in the order they are listed, so sorting the returned identifiers puts them back in the order of the requests whatever order PostgreSQL returns the rows in. The integration test checks this against a real database.
+func (d *DAO) CreateAds(ctx context.Context, reqs []adsdao.CreateAdRequest) ([]domain.AdID, error) {
+	if len(reqs) == 0 {
+		return []domain.AdID{}, nil
+	}
+
+	if len(reqs) > maxAdsPerInsert {
+		return nil, fmt.Errorf("unable to create ads: %d ads in one statement, the maximum is %d", len(reqs), maxAdsPerInsert)
+	}
+
+	query, args := buildInsertAdsQuery(reqs)
+
+	rows, err := d.runner().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("unable to create ads: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	adIDs := make([]domain.AdID, 0, len(reqs))
+
+	for rows.Next() {
+		var adID domain.AdID
+		if err := rows.Scan(&adID); err != nil {
+			return nil, fmt.Errorf("unable to read a created ad id: %w", err)
+		}
+
+		adIDs = append(adIDs, adID)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("unable to read the created ad ids: %w", err)
+	}
+
+	if len(adIDs) != len(reqs) {
+		return nil, fmt.Errorf("unable to create ads: %d ads requested, %d created", len(reqs), len(adIDs))
+	}
+
+	slices.Sort(adIDs)
+
+	return adIDs, nil
 }
 
 // DeleteAd removes an ad from ads and keeps a copy of it, with the date of its deletion, in deleted_ads. Both happen in one statement, so an ad is never lost without its record. It returns dao.ErrNotFound when no row has this identifier.

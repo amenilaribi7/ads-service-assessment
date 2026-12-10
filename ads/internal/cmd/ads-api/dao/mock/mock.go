@@ -53,6 +53,29 @@ func (m *Mock) CreateAd(ctx context.Context, req adsdao.CreateAdRequest) (domain
 	return adID, args.Error(1)
 }
 
+// CreateAds returns the identifiers and the error set on the mock.
+func (m *Mock) CreateAds(ctx context.Context, reqs []adsdao.CreateAdRequest) ([]domain.AdID, error) {
+	args := m.Called(ctx, reqs)
+
+	adIDs, _ := args.Get(0).([]domain.AdID)
+
+	return adIDs, args.Error(1)
+}
+
+// ReserveImport returns the reservation and the error set on the mock.
+func (m *Mock) ReserveImport(ctx context.Context, ownerID domain.UserID, key, fingerprint string) (adsdao.ImportReservation, error) {
+	args := m.Called(ctx, ownerID, key, fingerprint)
+
+	reservation, _ := args.Get(0).(adsdao.ImportReservation)
+
+	return reservation, args.Error(1)
+}
+
+// CompleteImport returns the error set on the mock.
+func (m *Mock) CompleteImport(ctx context.Context, ownerID domain.UserID, key string, adIDs []domain.AdID) error {
+	return m.Called(ctx, ownerID, key, adIDs).Error(0)
+}
+
 // DeleteAd returns the error set on the mock.
 func (m *Mock) DeleteAd(ctx context.Context, id domain.AdID) error {
 	return m.Called(ctx, id).Error(0)

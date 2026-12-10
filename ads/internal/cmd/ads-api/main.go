@@ -46,10 +46,11 @@ func run() error {
 	users := newUserDirectory(cfg)
 
 	router := http.NewRouter(http.Usecases{
-		CreateAd: usecase.NewCreateAdFunc(adDAO, users),
-		DeleteAd: usecase.NewDeleteAdFunc(adDAO),
-		GetAd:    usecase.NewGetAdByIDFunc(adDAO, users),
-		ListAds:  usecase.NewListAdsFunc(adDAO, users),
+		CreateAd:  usecase.NewCreateAdFunc(adDAO, users),
+		DeleteAd:  usecase.NewDeleteAdFunc(adDAO),
+		GetAd:     usecase.NewGetAdByIDFunc(adDAO, users),
+		ImportAds: usecase.NewImportAdsFunc(adDAO, users),
+		ListAds:   usecase.NewListAdsFunc(adDAO, users),
 	}, slog.Default())
 
 	return httpserver.Run(ctx, cfg.HTTPAddr, router)

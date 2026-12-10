@@ -12,6 +12,19 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ads
+          POSTGRES_PASSWORD: ads
+          POSTGRES_DB: ads
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ads -d ads"
+          --health-interval 2s --health-timeout 2s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://ads:ads@localhost:5432/ads?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -22,10 +35,17 @@ jobs:
         run: test -z "$(gofmt -l .)"
 
       - name: Vet
-        run: go vet ./...
+        run: go vet -tags integration ./...
 
-      - name: Tests, with the race detector
-        run: go test -race -count=1 ./...
+      # The same files, in the same order, as the database of docker compose.
+      - name: Apply the migrations
+        run: |
+          for file in ads/internal/cmd/ads-api/dao/postgres/migrations/*.sql; do
+            PGPASSWORD=ads psql -h localhost -U ads -d ads -v ON_ERROR_STOP=1 -q -f "$file"
+          done
+
+      - name: Unit and integration tests, with the race detector
+        run: go test -tags integration -race -count=1 ./...
 
   lint:
     name: Lint
@@ -38,3 +58,4 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.15.0
+          args: --build-tags integration

@@ -6,9 +6,32 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
+
+const (
+	headerIdempotencyKey     = "Idempotency-Key"
+	headerIdempotentReplayed = "Idempotent-Replayed"
+	maxIdempotencyKeyLength  = 128
+)
+
+// parseIdempotencyKey reads the Idempotency-Key header. It returns an empty key when the header is absent, which means "not idempotent". A key is 1 to 128 visible ASCII characters, enough for a UUID, and short enough to be safe to store and log.
+func parseIdempotencyKey(r *http.Request) (string, error) {
+	key := strings.TrimSpace(r.Header.Get(headerIdempotencyKey))
+	if key == "" {
+		return "", nil
+	}
+
+	if len(key) > maxIdempotencyKeyLength || strings.ContainsFunc(key, isNotVisibleASCII) {
+		return "", fmt.Errorf("header %s must be 1 to %d visible ASCII characters", headerIdempotencyKey, maxIdempotencyKeyLength)
+	}
+
+	return key, nil
+}
+
+func isNotVisibleASCII(c rune) bool { return c < '!' || c > '~' }
 
 func parseAdID(r *http.Request) (domain.AdID, error) {
 	raw := r.PathValue("adID")
