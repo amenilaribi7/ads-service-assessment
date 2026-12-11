@@ -1,3 +1,4 @@
+// Package domain holds the concepts of the ads service and the rules that belong to them, independent of how they are stored or served.
 package domain
 
 import (

@@ -1,3 +1,4 @@
+// Package postgres stores the ads in PostgreSQL. It implements the interfaces of the dao package and owns the SQL, the migrations and the connection pool.
 package postgres
 
 import (
@@ -5,10 +6,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver of database/sql
 	adsdao "github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao"
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
@@ -18,7 +19,7 @@ const adColumns = `id, title, price_cents, photo_url, user_id::text, created_at`
 // DAO is a PostgreSQL-backed ad store.
 type DAO struct {
 	db *sql.DB
-	// tx is set when the DAO is scoped to a transaction opened by WithTx.
+	// tx is set when the DAO is scoped to a transaction opened by Begin.
 	tx *sql.Tx
 }
 
@@ -29,16 +30,37 @@ type queryRunner interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// New opens a connection pool to the given DSN and checks that the database is reachable. The caller is responsible for calling Close.
-func New(ctx context.Context, dsn string) (*DAO, error) {
-	db, err := sql.Open("pgx", dsn)
+// Config describes the database and its connection pool.
+type Config struct {
+	// URL is the PostgreSQL connection string.
+	URL string
+	// MaxOpenConns bounds the connections to the database, busy and idle. It is what protects the database from a burst of traffic: requests beyond it wait for a connection.
+	MaxOpenConns int
+	// MaxIdleConns is the number of connections kept open when nothing needs them. It cannot exceed MaxOpenConns.
+	MaxIdleConns int
+	// ConnMaxLifetime is how long a connection is reused before being replaced, which spreads the load again after a database failover.
+	ConnMaxLifetime time.Duration
+}
+
+// DefaultConfig returns the pool settings used when a service does not choose its own.
+func DefaultConfig(url string) Config {
+	return Config{URL: url, MaxOpenConns: 10, MaxIdleConns: 5, ConnMaxLifetime: time.Hour}
+}
+
+// New opens a connection pool and checks that the database is reachable. The caller is responsible for calling Close.
+func New(ctx context.Context, cfg Config) (*DAO, error) {
+	if cfg.MaxOpenConns <= 0 || cfg.MaxIdleConns < 0 || cfg.MaxIdleConns > cfg.MaxOpenConns {
+		return nil, fmt.Errorf("unable to configure the pool: %d open and %d idle connections are not a valid combination", cfg.MaxOpenConns, cfg.MaxIdleConns)
+	}
+
+	db, err := sql.Open("pgx", cfg.URL)
 	if err != nil {
 		return nil, fmt.Errorf("unable to open database: %w", err)
 	}
 
-	db.SetMaxOpenConns(10)
-	db.SetMaxIdleConns(5)
-	db.SetConnMaxLifetime(time.Hour)
+	db.SetMaxOpenConns(cfg.MaxOpenConns)
+	db.SetMaxIdleConns(cfg.MaxIdleConns)
+	db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
@@ -47,6 +69,15 @@ func New(ctx context.Context, dsn string) (*DAO, error) {
 	}
 
 	return &DAO{db: db}, nil
+}
+
+// Ping checks that the database answers. It is what the readiness of the service reports.
+func (d *DAO) Ping(ctx context.Context) error {
+	if err := d.db.PingContext(ctx); err != nil {
+		return fmt.Errorf("unable to reach database: %w", err)
+	}
+
+	return nil
 }
 
 // Close releases the connection pool.
@@ -107,22 +138,15 @@ func (d *DAO) Rollback() error {
 	return nil
 }
 
-// SearchAds returns all ads matching the filters.
+// SearchAds returns the ads matching the filters, newest first, at most req.Limit of them.
 func (d *DAO) SearchAds(ctx context.Context, req adsdao.SearchAdsRequest) ([]domain.Ad, error) {
-	const query = `
-		SELECT ` + adColumns + `
-		FROM ads
-		WHERE ($1 = '' OR user_id::text = $1)
-		  AND ($2 = 0 OR price_cents >= $2)
-		  AND ($3 = 0 OR price_cents <= $3)
-		  AND ($4 = '' OR title ILIKE '%' || $4 || '%')`
+	if req.Limit <= 0 {
+		return nil, fmt.Errorf("unable to search ads: limit must be positive, got %d", req.Limit)
+	}
 
-	rows, err := d.runner().QueryContext(ctx, query,
-		req.OwnerID,
-		req.MinPriceCents,
-		req.MaxPriceCents,
-		req.Title,
-	)
+	query, args := buildSearchQuery(req)
+
+	rows, err := d.runner().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("unable to search ads: %w", err)
 	}
@@ -160,22 +184,88 @@ func (d *DAO) GetAdByID(ctx context.Context, id domain.AdID) (domain.Ad, error) 
 // CreateAd inserts an ad and returns its generated identifier.
 func (d *DAO) CreateAd(ctx context.Context, req adsdao.CreateAdRequest) (domain.AdID, error) {
 	const query = `
-		INSERT INTO ads (title, price_cents, photo_url, user_id)
-		VALUES ($1, $2, $3, $4::uuid)
+		INSERT INTO ads (title, price_cents, photo_url, user_id, source)
+		VALUES ($1, $2, $3, $4::uuid, $5)
 		RETURNING id`
 
 	var id domain.AdID
-	err := d.runner().QueryRowContext(ctx, query, req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).Scan(&id)
+	err := d.runner().QueryRowContext(ctx, query, req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).Scan(&id)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
-			return 0, fmt.Errorf("unable to create ad: %w", adsdao.ErrUnknownOwner)
-		}
-
 		return 0, fmt.Errorf("unable to create ad: %w", err)
 	}
 
 	return id, nil
+}
+
+// CreateAds inserts several ads with a single statement and returns their identifiers in the order of the requests.
+//
+// The identifiers come from a sequence that hands out its values to the rows in the order they are listed, so sorting the returned identifiers puts them back in the order of the requests whatever order PostgreSQL returns the rows in. The integration test checks this against a real database.
+func (d *DAO) CreateAds(ctx context.Context, reqs []adsdao.CreateAdRequest) ([]domain.AdID, error) {
+	if len(reqs) == 0 {
+		return []domain.AdID{}, nil
+	}
+
+	if len(reqs) > maxAdsPerInsert {
+		return nil, fmt.Errorf("unable to create ads: %d ads in one statement, the maximum is %d", len(reqs), maxAdsPerInsert)
+	}
+
+	query, args := buildInsertAdsQuery(reqs)
+
+	rows, err := d.runner().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("unable to create ads: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	adIDs := make([]domain.AdID, 0, len(reqs))
+
+	for rows.Next() {
+		var adID domain.AdID
+		if err := rows.Scan(&adID); err != nil {
+			return nil, fmt.Errorf("unable to read a created ad id: %w", err)
+		}
+
+		adIDs = append(adIDs, adID)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("unable to read the created ad ids: %w", err)
+	}
+
+	if len(adIDs) != len(reqs) {
+		return nil, fmt.Errorf("unable to create ads: %d ads requested, %d created", len(reqs), len(adIDs))
+	}
+
+	slices.Sort(adIDs)
+
+	return adIDs, nil
+}
+
+// DeleteAd removes an ad from ads and keeps a copy of it, with the date of its deletion, in deleted_ads. Both happen in one statement, so an ad is never lost without its record. It returns dao.ErrNotFound when no row has this identifier.
+func (d *DAO) DeleteAd(ctx context.Context, id domain.AdID) error {
+	const query = `
+		WITH deleted AS (
+			DELETE FROM ads WHERE id = $1
+			RETURNING id, title, price_cents, photo_url, user_id, created_at, source
+		)
+		INSERT INTO deleted_ads (id, title, price_cents, photo_url, user_id, created_at, source)
+		SELECT id, title, price_cents, photo_url, user_id, created_at, source FROM deleted`
+
+	result, err := d.runner().ExecContext(ctx, query, int64(id))
+	if err != nil {
+		return fmt.Errorf("unable to delete ad: %w", err)
+	}
+
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("unable to count deleted ads: %w", err)
+	}
+
+	if deleted == 0 {
+		return fmt.Errorf("unable to delete ad: %w", adsdao.ErrNotFound)
+	}
+
+	return nil
 }
 
 func scanAd(row *sql.Row) (domain.Ad, error) {

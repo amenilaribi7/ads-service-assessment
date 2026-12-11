@@ -47,12 +47,12 @@ func TestHandlerCreateAd(t *testing.T) {
 	}
 
 	t.Run("returns 201 with ID on success", func(t *testing.T) {
-		srv := newCreateAdServer(func(_ context.Context, req usecase.CreateAdRequest) (domain.AdID, error) {
-			return domain.AdID(7), nil
+		srv := newCreateAdServer(func(context.Context, usecase.CreateAdRequest) (usecase.CreateAdResult, error) {
+			return usecase.CreateAdResult{AdID: 7}, nil
 		})
 		defer srv.Close()
 
-		resp := postJSON(t, srv.URL+"/ads", validBody, "user-1")
+		resp := postJSON(t, srv.URL+"/ads", validBody, "00000000-0000-0000-0000-000000000001")
 		defer resp.Body.Close()
 
 		assert.Equal(t, http.StatusCreated, resp.StatusCode)
@@ -65,26 +65,26 @@ func TestHandlerCreateAd(t *testing.T) {
 
 	t.Run("passes authenticated user ID as owner to the usecase", func(t *testing.T) {
 		var received usecase.CreateAdRequest
-		srv := newCreateAdServer(func(_ context.Context, req usecase.CreateAdRequest) (domain.AdID, error) {
+		srv := newCreateAdServer(func(_ context.Context, req usecase.CreateAdRequest) (usecase.CreateAdResult, error) {
 			received = req
-			return domain.AdID(1), nil
+			return usecase.CreateAdResult{AdID: 1}, nil
 		})
 		defer srv.Close()
 
-		resp := postJSON(t, srv.URL+"/ads", validBody, "user-42")
+		resp := postJSON(t, srv.URL+"/ads", validBody, "00000000-0000-0000-0000-000000000042")
 		defer resp.Body.Close()
 
 		assert.Equal(t, http.StatusCreated, resp.StatusCode)
-		assert.Equal(t, domain.UserID("user-42"), received.OwnerID)
+		assert.Equal(t, domain.UserID("00000000-0000-0000-0000-000000000042"), received.OwnerID)
 		assert.Equal(t, "mountain bike", received.Title)
 		assert.Equal(t, int64(15000), received.PriceCents)
 		assert.Equal(t, "https://example.com/bike.jpg", received.PhotoURL)
 	})
 
 	t.Run("returns 401 when Authorization header is missing", func(t *testing.T) {
-		srv := newCreateAdServer(func(_ context.Context, _ usecase.CreateAdRequest) (domain.AdID, error) {
+		srv := newCreateAdServer(func(_ context.Context, _ usecase.CreateAdRequest) (usecase.CreateAdResult, error) {
 			t.Fatal("usecase should not be called")
-			return 0, nil
+			return usecase.CreateAdResult{}, nil
 		})
 		defer srv.Close()
 
@@ -95,16 +95,16 @@ func TestHandlerCreateAd(t *testing.T) {
 	})
 
 	t.Run("returns 400 when body is invalid JSON", func(t *testing.T) {
-		srv := newCreateAdServer(func(_ context.Context, _ usecase.CreateAdRequest) (domain.AdID, error) {
+		srv := newCreateAdServer(func(_ context.Context, _ usecase.CreateAdRequest) (usecase.CreateAdResult, error) {
 			t.Fatal("usecase should not be called")
-			return 0, nil
+			return usecase.CreateAdResult{}, nil
 		})
 		defer srv.Close()
 
 		req, err := http.NewRequest(http.MethodPost, srv.URL+"/ads", bytes.NewBufferString("not json"))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "user-1")
+		req.Header.Set("Authorization", "00000000-0000-0000-0000-000000000001")
 
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
@@ -114,14 +114,27 @@ func TestHandlerCreateAd(t *testing.T) {
 	})
 
 	t.Run("returns 500 when the usecase errors", func(t *testing.T) {
-		srv := newCreateAdServer(func(_ context.Context, _ usecase.CreateAdRequest) (domain.AdID, error) {
-			return 0, errors.New("db down")
+		srv := newCreateAdServer(func(_ context.Context, _ usecase.CreateAdRequest) (usecase.CreateAdResult, error) {
+			return usecase.CreateAdResult{}, errors.New("db down")
 		})
 		defer srv.Close()
 
-		resp := postJSON(t, srv.URL+"/ads", validBody, "user-1")
+		resp := postJSON(t, srv.URL+"/ads", validBody, "00000000-0000-0000-0000-000000000001")
 		defer resp.Body.Close()
 
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	})
+}
+
+func TestCreateAdAnswersWithTheLocationOfTheAd(t *testing.T) {
+	srv := newCreateAdServer(func(context.Context, usecase.CreateAdRequest) (usecase.CreateAdResult, error) {
+		return usecase.CreateAdResult{AdID: 42}, nil
+	})
+	defer srv.Close()
+
+	resp := postJSON(t, srv.URL+"/ads", createAdBody{Title: "bike", PriceCents: 1, PhotoURL: "https://e.com/a"}, "00000000-0000-0000-0000-000000000001")
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.StatusCreated, resp.StatusCode)
+	assert.Equal(t, "/ads/42", resp.Header.Get("Location"))
 }

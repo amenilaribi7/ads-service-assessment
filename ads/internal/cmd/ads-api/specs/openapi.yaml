@@ -2,28 +2,61 @@ openapi: "3.0.3"
 
 info:
   title: Ads API
-  description: Classified ads — list, read, and create ads.
+  description: |
+    Classified ads: list (paginated), read, create, delete and bulk import.
+
+    Errors are `application/problem+json`: a stable `code` to switch on, a readable `detail` for the user, the `request_id` to quote when reporting an issue, and, for invalid input only, an `errors` list naming each invalid field.
   version: "1.0.0"
 
 servers:
   - url: http://localhost:8080
     description: Local development server
 
+tags:
+  - name: ads
+    description: Classified ads.
+  - name: infra
+    description: Probes for the platform.
+
 paths:
   /health:
     get:
       summary: Health check
+      description: Whether the process is alive. It checks nothing else, so it answers 200 even when the database is down.
       operationId: healthCheck
       tags: [infra]
+      security: []
       responses:
         "200":
-          description: Service is up
+          description: The process is alive.
+
+  /ready:
+    get:
+      summary: Readiness check
+      description: Whether the service can take traffic right now. It checks the database, and answers 503 while the service shuts down, so that a load balancer takes the instance out of rotation. `/health` only says that the process is alive.
+      operationId: readinessCheck
+      tags: [infra]
+      security: []
+      responses:
+        "200":
+          description: The service can take traffic.
+        "503":
+          description: The service cannot take traffic right now (database unreachable, or shutting down).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                notReady:
+                  $ref: "#/components/examples/NotReady"
 
   /ads:
     get:
       summary: List ads
+      description: One page of ads, newest first. Follow `next_cursor` to read the next page.
       operationId: listAds
       tags: [ads]
+      security: []
       parameters:
         - name: title
           in: query
@@ -33,9 +66,10 @@ paths:
           example: bike
         - name: user_id
           in: query
-          description: Filter ads belonging to this owner.
+          description: Filter ads belonging to this owner. Must be a UUID.
           schema:
             type: string
+            format: uuid
           example: "00000000-0000-0000-0000-000000000001"
         - name: min_price_cents
           in: query
@@ -53,18 +87,52 @@ paths:
             format: int64
             minimum: 0
           example: 50000
+        - name: limit
+          in: query
+          description: Number of ads in the page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          example: 20
+        - name: cursor
+          in: query
+          description: Opaque token returned as `next_cursor` by the previous page. Omit it to get the first page. Use it exactly as received, with the same filters.
+          schema:
+            type: string
+          example: eyJjcmVhdGVkX2F0IjoiMjAyNC0wNS0zMVQxOTowMDowMFoiLCJpZCI6Mn0
       responses:
         "200":
-          description: List of matching ads (may be empty).
+          description: One page of the matching ads, newest first (may be empty). When more ads exist, `next_cursor` is the `cursor` that returns the following page. In each ad, `user_id` is deprecated, use `owner.id`.
+          headers:
+            Cache-Control:
+              description: "`public, max-age=15`: a client or CDN may keep the answer for 15 seconds."
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ListAdsResponse"
+              examples:
+                firstPage:
+                  $ref: "#/components/examples/AdsPage"
         "400":
-          description: Invalid query parameter (e.g. non-numeric price).
+          description: Invalid query parameter (non-numeric price, `user_id` that is not a UUID, `limit` out of range, malformed `cursor`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                invalidQuery:
+                  $ref: "#/components/examples/InvalidQuery"
 
     post:
       summary: Create an ad
+      description: |
+        Publishes one ad. A user can publish **at most 5 ads by hand in any rolling 24 hours by default**, a limit and a window that are settings of the service; the next one is refused with `429`
+        and the time to wait. The ads of the bulk import do not count, and importing is never blocked by this limit.
+        Deleting an ad gives its place back. The `RateLimit-*` headers say how many places are left.
       operationId: createAd
       tags: [ads]
       security:
@@ -78,22 +146,233 @@ paths:
       responses:
         "201":
           description: Ad created. The body contains the generated identifier.
+          headers:
+            Location:
+              description: Path of the new ad.
+              schema:
+                type: string
+                example: /ads/42
+            RateLimit-Limit:
+              description: How many ads a user can publish by hand in the window.
+              schema:
+                type: integer
+                example: 5
+            RateLimit-Remaining:
+              description: How many places are left in the window.
+              schema:
+                type: integer
+                example: 3
+            RateLimit-Reset:
+              description: Seconds before a place is free again, that is before the oldest ad of the window leaves it. Always present once the user has published an ad in the window.
+              schema:
+                type: integer
+                example: 11520
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CreateAdResponse"
         "400":
-          description: Malformed or unknown request body field.
+          description: Malformed or unknown request body field, or more than one JSON value in the body.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                invalidBody:
+                  $ref: "#/components/examples/InvalidBody"
         "401":
-          description: Missing Authorization header.
+          description: Missing or malformed Authorization header (it must be a UUID), or the user does not exist in the users service.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                missingCredentials:
+                  $ref: "#/components/examples/MissingCredentials"
+                invalidCredentials:
+                  $ref: "#/components/examples/InvalidCredentials"
+                unknownUser:
+                  $ref: "#/components/examples/UnknownUser"
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                payloadTooLarge:
+                  $ref: "#/components/examples/PayloadTooLarge"
+        "422":
+          description: The ad is invalid. `errors` lists every invalid field.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                invalidInput:
+                  $ref: "#/components/examples/InvalidInput"
+        "429":
+          description: The user already published as many ads by hand as the quota allows in its window (5 in 24 hours by default).
+          headers:
+            Retry-After:
+              description: Seconds to wait before a place is free.
+              schema:
+                type: integer
+                example: 11520
+            RateLimit-Limit:
+              description: How many ads a user can publish by hand in the window.
+              schema:
+                type: integer
+                example: 5
+            RateLimit-Remaining:
+              description: Always 0 here.
+              schema:
+                type: integer
+                example: 0
+                example: 0
+            RateLimit-Reset:
+              description: Same as Retry-After.
+              schema:
+                type: integer
+                example: 11520
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                quotaExceeded:
+                  $ref: "#/components/examples/QuotaExceeded"
+        "503":
+          description: The owner could not be verified because the users service is unavailable. Nothing was stored; retry shortly.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                usersServiceUnavailable:
+                  $ref: "#/components/examples/UsersServiceUnavailable"
         "500":
           description: Unexpected server error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                internalError:
+                  $ref: "#/components/examples/InternalError"
+
+  /ads/import:
+    post:
+      summary: Import several ads
+      description: |
+        Creates the ads for the authenticated user, **all or none of them**: if anything fails, nothing is stored.
+        Every ad is validated before any is stored, the owner is verified once for the whole batch, and a batch holds at most 1000 ads.
+
+        **Retrying safely.** Send an `Idempotency-Key` header (a UUID, for example) and use the same key to retry the same import. A retry creates nothing and returns the original response, flagged by `Idempotent-Replayed: true`. This also covers a response that never reached you. Without the header the import is still all or nothing, but a retry after a lost response imports the ads a second time. A key is scoped to the user. Keys are kept for at least 7 days, so do not retry an import after a longer delay: it would be treated as a new one.
+
+        Imported ads never count against the limit on the ads published by hand.
+      operationId: importAds
+      tags: [ads]
+      security:
+        - userID: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Unique value chosen by the caller for this import, 1 to 128 visible ASCII characters. Reuse it only to retry the same import.
+          schema:
+            type: string
+            maxLength: 128
+          example: 6f1c1d9a-52de-4c9e-9a64-3c2f0b1d7a11
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportAdsBody"
+      responses:
+        "201":
+          description: Ads created, or the original result of a retried import. The identifiers are in the order of the request.
+          headers:
+            Idempotent-Replayed:
+              description: "Present, with the value `true`, only when nothing was created because this very import had already been done with the same `Idempotency-Key`."
+              schema:
+                type: string
+                enum: ["true"]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportAdsResponse"
+        "400":
+          description: Malformed or unknown request body field, more than one JSON value in the body, or invalid `Idempotency-Key` header.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                invalidBody:
+                  $ref: "#/components/examples/InvalidBody"
+                invalidIdempotencyKey:
+                  $ref: "#/components/examples/InvalidIdempotencyKey"
+        "401":
+          description: Missing or malformed Authorization header (it must be a UUID), or the user does not exist in the users service.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                missingCredentials:
+                  $ref: "#/components/examples/MissingCredentials"
+                unknownUser:
+                  $ref: "#/components/examples/UnknownUser"
+        "413":
+          description: The request body is larger than 1 MiB.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                payloadTooLarge:
+                  $ref: "#/components/examples/PayloadTooLarge"
+        "422":
+          description: |
+            One of:
+            - at least one ad is invalid, or the batch has more than 1000 ads: `errors` names each invalid field by the position of its ad, starting at 0;
+            - the `Idempotency-Key` was already used for different ads: use a new key for new ads.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                invalidAds:
+                  $ref: "#/components/examples/InvalidImportedAds"
+                idempotencyKeyReused:
+                  $ref: "#/components/examples/IdempotencyKeyReused"
+        "503":
+          description: The owner could not be verified because the users service is unavailable. Nothing was stored; retry shortly.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                usersServiceUnavailable:
+                  $ref: "#/components/examples/UsersServiceUnavailable"
+        "500":
+          description: Unexpected server error. Nothing was stored.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                internalError:
+                  $ref: "#/components/examples/InternalError"
 
   /ads/{adID}:
     get:
       summary: Get an ad by ID
       operationId: getAd
       tags: [ads]
+      security: []
       parameters:
         - name: adID
           in: path
@@ -104,17 +383,110 @@ paths:
           example: 1
       responses:
         "200":
-          description: The requested ad.
+          description: The requested ad. `user_id` is deprecated, use `owner.id`.
+          headers:
+            Cache-Control:
+              description: "`public, max-age=15`: a client or CDN may keep the answer for 15 seconds."
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ad"
+              examples:
+                anAd:
+                  $ref: "#/components/examples/OneAd"
         "400":
           description: adID is not a valid integer.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                invalidAdId:
+                  $ref: "#/components/examples/InvalidAdID"
         "404":
           description: No ad exists with this ID.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                adNotFound:
+                  $ref: "#/components/examples/AdNotFound"
         "500":
           description: Unexpected server error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                internalError:
+                  $ref: "#/components/examples/InternalError"
+
+    delete:
+      summary: Delete an ad
+      description: Only the owner of an ad can delete it. This is a soft delete, so the ad is not erased but moved, in one transaction, to an archive table with its deletion date.
+      operationId: deleteAd
+      tags: [ads]
+      security:
+        - userID: []
+      parameters:
+        - name: adID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          example: 1
+      responses:
+        "204":
+          description: The ad was deleted.
+        "400":
+          description: adID is not a valid integer.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                invalidAdId:
+                  $ref: "#/components/examples/InvalidAdID"
+        "401":
+          description: Missing or malformed Authorization header.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                missingCredentials:
+                  $ref: "#/components/examples/MissingCredentials"
+        "403":
+          description: The ad belongs to another user.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                forbidden:
+                  $ref: "#/components/examples/Forbidden"
+        "404":
+          description: No ad exists with this ID.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                adNotFound:
+                  $ref: "#/components/examples/AdNotFound"
+        "500":
+          description: Unexpected server error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                internalError:
+                  $ref: "#/components/examples/InternalError"
 
 components:
   securitySchemes:
@@ -122,12 +494,14 @@ components:
       type: apiKey
       in: header
       name: Authorization
-      description: The caller's user ID. No token validation is performed — the value is used as-is as the owner identifier.
+      description: >-
+        The caller's user ID, a UUID in plain text. It must belong to a user the users service knows,
+        otherwise the answer is 401. There is no token and no signature: the value identifies the owner as it is.
 
   schemas:
     Ad:
       type: object
-      required: [id, title, price_cents, photo_url, user_id, created_at]
+      required: [id, title, price_cents, photo_url, user_id, owner, created_at]
       properties:
         id:
           type: integer
@@ -146,7 +520,21 @@ components:
           example: https://example.com/bike.jpg
         user_id:
           type: string
+          deprecated: true
+          description: Deprecated, use `owner.id`. It will be removed after the date agreed with the consumers of the API.
           example: "00000000-0000-0000-0000-000000000001"
+        owner:
+          type: object
+          description: Who published the ad. Its id is the one of `user_id`, which is kept for the clients that already read it.
+          required: [id]
+          properties:
+            id:
+              type: string
+              example: "00000000-0000-0000-0000-000000000001"
+            nickname:
+              type: string
+              description: Nickname of the owner. Omitted when the users service does not know the owner or cannot be reached.
+              example: alice
         created_at:
           type: string
           format: date-time
@@ -160,6 +548,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Ad"
+        next_cursor:
+          type: string
+          description: Value of the `cursor` parameter that returns the following page. Absent on the last page.
+          example: eyJjcmVhdGVkX2F0IjoiMjAyNC0wNS0zMVQxOTowMDowMFoiLCJpZCI6Mn0
 
     CreateAdBody:
       type: object
@@ -171,10 +563,11 @@ components:
         price_cents:
           type: integer
           format: int64
-          description: Price in euro cents.
+          description: Price in euro cents, zero or more.
           example: 15000
         photo_url:
           type: string
+          description: An absolute http or https URL.
           example: https://example.com/bike.jpg
 
     CreateAdResponse:
@@ -186,3 +579,259 @@ components:
           format: int64
           description: Generated identifier of the new ad.
           example: 42
+
+    ImportAdsBody:
+      type: object
+      required: [ads]
+      properties:
+        ads:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: "#/components/schemas/CreateAdBody"
+
+    ImportAdsResponse:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          description: The identifiers of the created ads, in the order of the request.
+          items:
+            type: integer
+            format: int64
+          example: [42, 43]
+
+    Problem:
+      type: object
+      description: |
+        An error, as RFC 9457 `application/problem+json`.
+
+        `detail` and `errors` answer different questions. `detail` is one sentence about the whole error, for a person, and it is on every error. `errors` is only there when the input was invalid (`422`, code `invalid_input`): one entry per invalid field, so that a client can show each message next to its field and fix every mistake in one go.
+      required: [title, status, code, detail]
+      properties:
+        title:
+          type: string
+          description: The text of the HTTP status.
+        status:
+          type: integer
+          description: The HTTP status.
+        code:
+          type: string
+          description: Stable, machine-readable identifier of the error. Clients should switch on it, not on `detail`, whose wording may change.
+          enum:
+            - invalid_body
+            - invalid_query
+            - invalid_ad_id
+            - invalid_idempotency_key
+            - missing_credentials
+            - invalid_credentials
+            - unknown_user
+            - forbidden
+            - ad_not_found
+            - payload_too_large
+            - invalid_input
+            - idempotency_key_reused
+            - quota_exceeded
+            - users_service_unavailable
+            - not_ready
+            - internal_error
+        detail:
+          type: string
+          description: A readable explanation of this error, to show to a person.
+        request_id:
+          type: string
+          description: Identifier of the request, to quote when reporting an issue. It is also in the `X-Request-ID` header and in the logs.
+        errors:
+          type: array
+          description: Only for `invalid_input`. The invalid fields, each with the reason.
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+                description: The invalid field. For an import, prefixed by the position of its ad, for example `ads[1].price_cents`.
+              message:
+                type: string
+
+  examples:
+    OneAd:
+      summary: An ad, with its owner. user_id is deprecated, owner.id is the same value
+      value:
+        id: 2
+        title: "Espresso machine #2"
+        price_cents: 349000
+        photo_url: https://example.com/photos/ad-2.jpg
+        user_id: "00000000-0000-0000-0000-000000000005"
+        owner:
+          id: "00000000-0000-0000-0000-000000000005"
+          nickname: erin
+        created_at: "2024-05-31T19:00:00Z"
+    AdsPage:
+      summary: The first page of two ads, newest first, with the cursor of the next page
+      value:
+        ads:
+          - id: 1
+            title: "Mountain bike #1"
+            price_cents: 15000
+            photo_url: https://example.com/photos/ad-1.jpg
+            user_id: "00000000-0000-0000-0000-000000000001"
+            owner:
+              id: "00000000-0000-0000-0000-000000000001"
+              nickname: alice
+            created_at: "2024-05-31T20:00:00Z"
+          - id: 2
+            title: "Espresso machine #2"
+            price_cents: 349000
+            photo_url: https://example.com/photos/ad-2.jpg
+            user_id: "00000000-0000-0000-0000-000000000005"
+            owner:
+              id: "00000000-0000-0000-0000-000000000005"
+              nickname: erin
+            created_at: "2024-05-31T19:00:00Z"
+        next_cursor: eyJjcmVhdGVkX2F0IjoiMjAyNC0wNS0zMVQxOTowMDowMFoiLCJpZCI6Mn0
+    InvalidBody:
+      summary: A field that does not exist
+      value:
+        title: Bad Request
+        status: 400
+        code: invalid_body
+        detail: 'unable to decode request body: json: unknown field "colour"'
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    InvalidQuery:
+      summary: A page size out of range
+      value:
+        title: Bad Request
+        status: 400
+        code: invalid_query
+        detail: 'query parameter limit must be an integer between 1 and 100, got "0"'
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    InvalidAdID:
+      summary: An ad id that is not a number
+      value:
+        title: Bad Request
+        status: 400
+        code: invalid_ad_id
+        detail: 'ad id "abc" must be an integer'
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    InvalidIdempotencyKey:
+      summary: An idempotency key with a space in it
+      value:
+        title: Bad Request
+        status: 400
+        code: invalid_idempotency_key
+        detail: header Idempotency-Key must be 1 to 128 visible ASCII characters
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    MissingCredentials:
+      summary: No Authorization header
+      value:
+        title: Unauthorized
+        status: 401
+        code: missing_credentials
+        detail: the Authorization header must carry the caller's user id
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    InvalidCredentials:
+      summary: An Authorization header that is not a UUID
+      value:
+        title: Unauthorized
+        status: 401
+        code: invalid_credentials
+        detail: user id must be a UUID such as 00000000-0000-0000-0000-000000000001
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    UnknownUser:
+      summary: A valid UUID that the users service does not know
+      value:
+        title: Unauthorized
+        status: 401
+        code: unknown_user
+        detail: the authenticated user does not exist
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    Forbidden:
+      summary: Deleting the ad of someone else
+      value:
+        title: Forbidden
+        status: 403
+        code: forbidden
+        detail: only the owner of an ad can do this
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    AdNotFound:
+      summary: An ad that does not exist
+      value:
+        title: Not Found
+        status: 404
+        code: ad_not_found
+        detail: no ad matches the given id
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    PayloadTooLarge:
+      summary: A body over 1 MiB
+      value:
+        title: Request Entity Too Large
+        status: 413
+        code: payload_too_large
+        detail: the request body must not exceed 1048576 bytes
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    InvalidInput:
+      summary: Two invalid fields, reported together
+      value:
+        title: Unprocessable Entity
+        status: 422
+        code: invalid_input
+        detail: some fields are invalid
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+        errors:
+          - field: price_cents
+            message: must not be negative
+          - field: photo_url
+            message: must be an absolute http or https URL
+    InvalidImportedAds:
+      summary: The second ad of an import is invalid
+      value:
+        title: Unprocessable Entity
+        status: 422
+        code: invalid_input
+        detail: some fields are invalid
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+        errors:
+          - field: ads[1].price_cents
+            message: must not be negative
+    IdempotencyKeyReused:
+      summary: The same key sent with different ads
+      value:
+        title: Unprocessable Entity
+        status: 422
+        code: idempotency_key_reused
+        detail: this Idempotency-Key was already used for a different request; use a new key for new ads
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    QuotaExceeded:
+      summary: An ad beyond the quota (5 in 24 hours by default)
+      value:
+        title: Too Many Requests
+        status: 429
+        code: quota_exceeded
+        detail: you can publish at most 5 ads per 24 hours; you can publish again in 3 hours 12 minutes
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    UsersServiceUnavailable:
+      summary: The owner cannot be verified right now
+      value:
+        title: Service Unavailable
+        status: 503
+        code: users_service_unavailable
+        detail: the authenticated user could not be verified right now; retry shortly
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    NotReady:
+      summary: The database is unreachable, or the service is shutting down
+      value:
+        title: Service Unavailable
+        status: 503
+        code: not_ready
+        detail: the service cannot take traffic right now
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b
+    InternalError:
+      summary: An unexpected failure
+      value:
+        title: Internal Server Error
+        status: 500
+        code: internal_error
+        detail: an unexpected error occurred; quote the request id when reporting it
+        request_id: 9c2e4a7b1d3f5a6c8e0b2d4f6a8c0e1b

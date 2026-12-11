@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/usecase"
@@ -18,28 +19,32 @@ type createAdResponse struct {
 	ID int64 `json:"id"`
 }
 
-// handlerCreateAd serves POST /ads.
+// handlerCreateAd serves POST /ads: 201 with the Location of the ad and the places the user has left, 429 when the user already published as many ads as the last 24 hours allow.
 func handlerCreateAd(createAd usecase.CreateAdFunc) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		var body createAdBody
-		if err := decodeBody(r, &body); err != nil {
-			rw.WriteHeader(http.StatusBadRequest)
+		if err := decodeBody(rw, r, &body); err != nil {
+			writeBodyError(rw, err)
+
 			return
 		}
 
-		adID, err := createAd(r.Context(), usecase.CreateAdRequest{
+		result, err := createAd(r.Context(), usecase.CreateAdRequest{
 			Title:      body.Title,
 			PriceCents: body.PriceCents,
 			PhotoURL:   body.PhotoURL,
-			OwnerID:    middleware.UserIDFromHeader(r),
+			OwnerID:    middleware.ReadUserID(r),
 		})
 		if err != nil {
-			rw.WriteHeader(http.StatusInternalServerError)
+			writeError(rw, r, err)
+
 			return
 		}
 
+		writeQuotaHeaders(rw, result.Quota)
+		rw.Header().Set("Location", fmt.Sprintf("/ads/%d", result.AdID))
 		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(rw).Encode(createAdResponse{ID: int64(adID)})
+		_ = json.NewEncoder(rw).Encode(createAdResponse{ID: int64(result.AdID)})
 	}
 }

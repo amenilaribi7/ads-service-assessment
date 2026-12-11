@@ -7,7 +7,6 @@ import (
 	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	adsdao "github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/dao"
@@ -34,10 +33,10 @@ func TestSearchAds(t *testing.T) {
 			AddRow(int64(1), "bike", int64(5000), "https://example.com/bike.jpg", "user-1", createdAt).
 			AddRow(int64(2), "scooter", int64(12000), "https://example.com/scooter.jpg", "user-2", createdAt)
 		mock.ExpectQuery("SELECT").
-			WithArgs("", int64(0), int64(0), "").
+			WithArgs(int64(10)).
 			WillReturnRows(rows)
 
-		got, err := dao.SearchAds(ctx, adsdao.SearchAdsRequest{})
+		got, err := dao.SearchAds(ctx, adsdao.SearchAdsRequest{Limit: 10})
 
 		require.NoError(t, err)
 		require.Len(t, got, 2)
@@ -51,10 +50,10 @@ func TestSearchAds(t *testing.T) {
 	t.Run("returns nil when no ads match", func(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		mock.ExpectQuery("SELECT").
-			WithArgs("", int64(0), int64(0), "bike").
+			WithArgs("bike", int64(10)).
 			WillReturnRows(sqlmock.NewRows(adCols))
 
-		got, err := dao.SearchAds(ctx, adsdao.SearchAdsRequest{Title: "bike"})
+		got, err := dao.SearchAds(ctx, adsdao.SearchAdsRequest{Title: "bike", Limit: 10})
 
 		require.NoError(t, err)
 		assert.Nil(t, got)
@@ -65,13 +64,36 @@ func TestSearchAds(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		boom := errors.New("db down")
 		mock.ExpectQuery("SELECT").
-			WithArgs("", int64(0), int64(0), "").
+			WithArgs(int64(10)).
 			WillReturnError(boom)
+
+		_, err := dao.SearchAds(ctx, adsdao.SearchAdsRequest{Limit: 10})
+
+		require.Error(t, err)
+		assert.ErrorIs(t, err, boom)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("starts after the cursor", func(t *testing.T) {
+		dao, mock := newMockDAO(t)
+		cursor := domain.AdCursor{CreatedAt: createdAt, ID: 5}
+		mock.ExpectQuery("SELECT").
+			WithArgs(createdAt, int64(5), int64(3)).
+			WillReturnRows(sqlmock.NewRows(adCols))
+
+		_, err := dao.SearchAds(ctx, adsdao.SearchAdsRequest{After: &cursor, Limit: 3})
+
+		require.NoError(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("refuses an unbounded search without querying", func(t *testing.T) {
+		dao, mock := newMockDAO(t) // no expectation: any query fails the test
 
 		_, err := dao.SearchAds(ctx, adsdao.SearchAdsRequest{})
 
 		require.Error(t, err)
-		assert.ErrorIs(t, err, boom)
+		assert.Contains(t, err.Error(), "limit must be positive")
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }
@@ -134,12 +156,13 @@ func TestCreateAd(t *testing.T) {
 		PriceCents: 15000,
 		PhotoURL:   "https://example.com/bike.jpg",
 		OwnerID:    "user-1",
+		Source:     domain.SourceManual,
 	}
 
 	t.Run("returns generated ID on success", func(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
 
 		got, err := dao.CreateAd(ctx, req)
@@ -149,32 +172,17 @@ func TestCreateAd(t *testing.T) {
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 
-	t.Run("returns ErrUnknownOwner on FK violation", func(t *testing.T) {
-		dao, mock := newMockDAO(t)
-		pgErr := &pgconn.PgError{Code: "23503"}
-		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
-			WillReturnError(pgErr)
-
-		_, err := dao.CreateAd(ctx, req)
-
-		require.Error(t, err)
-		assert.ErrorIs(t, err, adsdao.ErrUnknownOwner)
-		require.NoError(t, mock.ExpectationsWereMet())
-	})
-
 	t.Run("returns error on other failures", func(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		boom := errors.New("db down")
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnError(boom)
 
 		_, err := dao.CreateAd(ctx, req)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, boom)
-		assert.NotErrorIs(t, err, adsdao.ErrUnknownOwner)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }
@@ -186,16 +194,17 @@ func TestTransaction(t *testing.T) {
 		PriceCents: 15000,
 		PhotoURL:   "https://example.com/bike.jpg",
 		OwnerID:    "user-1",
+		Source:     domain.SourceManual,
 	}
 
 	t.Run("commits every call made on the transaction", func(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		mock.ExpectBegin()
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(2)))
 		mock.ExpectCommit()
 
@@ -217,7 +226,7 @@ func TestTransaction(t *testing.T) {
 		dao, mock := newMockDAO(t)
 		mock.ExpectBegin()
 		mock.ExpectQuery("INSERT").
-			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID)).
+			WithArgs(req.Title, req.PriceCents, req.PhotoURL, string(req.OwnerID), string(req.Source)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
 		mock.ExpectRollback()
 
