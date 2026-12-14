@@ -8,9 +8,13 @@ import (
 	"github.mpi-internal.com/leboncoin/backend-hiring-assessment/ads/internal/cmd/ads-api/domain"
 )
 
+const (
+	DefaultPageSize = 20
+	MaxPageSize     = 100
+)
+
 type (
-	// ListAdsFunc returns all ads matching the filters.
-	ListAdsFunc func(ctx context.Context, req ListAdsRequest) ([]domain.Ad, error)
+	ListAdsFunc func(ctx context.Context, req ListAdsRequest) (AdsPage, error)
 
 	// ListAdsRequest describes which ads to return.
 	ListAdsRequest struct {
@@ -18,28 +22,80 @@ type (
 		MinPriceCents int64
 		MaxPriceCents int64
 		Title         string
+		After         *domain.AdCursor
+		// PageSize 0 means DefaultPageSize; above MaxPageSize it is lowered.
+		PageSize int
+	}
+
+	AdsPage struct {
+		Ads  []AdDetails
+		Next *domain.AdCursor
 	}
 
 	listAds struct {
-		adDAO adsdao.DAO
+		adDAO     adsdao.DAO
+		nicknames nicknameResolver
 	}
 )
 
-// NewListAdsFunc returns a new ListAdsFunc.
-func NewListAdsFunc(adDAO adsdao.DAO) ListAdsFunc {
-	return listAds{adDAO: adDAO}.listAds
+func NewListAdsFunc(adDAO adsdao.DAO, users UserDirectory) ListAdsFunc {
+	return listAds{adDAO: adDAO, nicknames: nicknameResolver{users: users}}.listAds
 }
 
-func (uc listAds) listAds(ctx context.Context, req ListAdsRequest) ([]domain.Ad, error) {
-	ads, err := uc.adDAO.SearchAds(ctx, adsdao.SearchAdsRequest{
+func (uc listAds) listAds(ctx context.Context, req ListAdsRequest) (AdsPage, error) {
+	pageSize := clampPageSize(req.PageSize)
+
+	// Ask for one ad more than the page: its presence says a next page exists, without a count query.
+	found, err := uc.adDAO.SearchAds(ctx, adsdao.SearchAdsRequest{
 		OwnerID:       req.OwnerID,
 		MinPriceCents: req.MinPriceCents,
 		MaxPriceCents: req.MaxPriceCents,
 		Title:         req.Title,
+		After:         req.After,
+		Limit:         pageSize + 1,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("unable to search ads: %w", err)
+		return AdsPage{}, fmt.Errorf("unable to search ads: %w", err)
 	}
 
-	return ads, nil
+	hasNextPage := len(found) > pageSize
+	if hasNextPage {
+		found = found[:pageSize]
+	}
+
+	page := AdsPage{Ads: uc.addNicknames(ctx, found)}
+
+	if hasNextPage {
+		next := domain.NewAdCursor(found[len(found)-1])
+		page.Next = &next
+	}
+
+	return page, nil
+}
+
+func (uc listAds) addNicknames(ctx context.Context, ads []domain.Ad) []AdDetails {
+	ownerIDs := make([]domain.UserID, 0, len(ads))
+	for _, ad := range ads {
+		ownerIDs = append(ownerIDs, ad.UserID)
+	}
+
+	nicknames := uc.nicknames.resolveNicknames(ctx, ownerIDs)
+
+	details := make([]AdDetails, 0, len(ads))
+	for _, ad := range ads {
+		details = append(details, AdDetails{Ad: ad, Nickname: nicknames[ad.UserID]})
+	}
+
+	return details
+}
+
+func clampPageSize(requested int) int {
+	switch {
+	case requested <= 0:
+		return DefaultPageSize
+	case requested > MaxPageSize:
+		return MaxPageSize
+	default:
+		return requested
+	}
 }
